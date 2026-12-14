@@ -70,7 +70,7 @@ jobs:
         run: |
           name="versevision-${GITHUB_REF_NAME}-${{ matrix.slug }}"
           mkdir -p "pack/$name"
-          cp "target/release/${{ matrix.file }}" LICENSE "pack/$name/"
+          cp "target/release/${{ matrix.file }}" LICENSE COPYRIGHT "pack/$name/"
           cp docs/START-HERE.txt "pack/$name/START-HERE.txt"
           cd pack
           if [ "${{ matrix.pack }}" = zip ]; then

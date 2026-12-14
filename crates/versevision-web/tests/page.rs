@@ -233,8 +233,8 @@ async fn the_review_panel_has_its_tiers_the_use_the_fix_box_and_add_as_slide() {
         "reject_fixes",
         "state.reject",
         "error",
-        "warning",
-        "good",
+        "['w','Warnings',",
+        "['g','Good',",
     ] {
         assert!(page.contains(text), "{text}");
     }
