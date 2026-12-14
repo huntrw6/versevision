@@ -83,6 +83,11 @@ pub trait BiblePassages {
 
     /// A line for people: where the text comes from (`bible.json (offline)`, `providers: api_bible, esv`).
     fn description(&self) -> String;
+
+    /// Local wording lookup only. Implementations without a full-text source do not guess.
+    fn find_quote(&self, _quote: &str) -> Vec<PassageReference> {
+        Vec::new()
+    }
 }
 
 /// One Bible text source behind the registry (`bibles/base.py`: `BibleProvider`).

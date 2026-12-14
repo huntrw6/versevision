@@ -932,6 +932,16 @@ fn label(para: &mut Para, aliases: Aliases, rules: &Rules) -> Result<(), Classif
     }
     let found = parse_references_with(&text, aliases)?;
     if !found.references.is_empty() {
+        if found.issues.is_empty()
+            && found.references.len() == 1
+            && rules.notes.reference_in_text != ReferenceInText::Skip
+            && quote_after_reference(&text, &found.references[0]).is_some()
+        {
+            para.kind = Kind::Verse;
+            para.refs = found.references;
+            para.extra.rule = "single Bible reference followed by a quotation".to_string();
+            return Ok(());
+        }
         para.kind = Kind::Midref;
         para.refs = found.references;
         para.extra.rule = "Bible reference found inside a sentence".to_string();
@@ -1172,10 +1182,53 @@ fn other(
     )) // a full sentence: the line-per-slide rule, no guess
 }
 
-/// The verse text the notes quote with this reference: the quotation before it on the same line ("…" (John 3:3)), or the quotation
-/// paragraph just above it.
+/// An explicitly delimited quotation following a reference. Do not treat arbitrary prose as Scripture.
+fn quote_after_reference<'a>(text: &'a str, reference: &PassageReference) -> Option<&'a str> {
+    let (prefix, suffix) = text.split_once(pystr::strip(&reference.source_text))?;
+    let prefix = pystr::strip(prefix);
+    if !prefix.is_empty() && !prefix.eq_ignore_ascii_case("in") {
+        return None;
+    }
+    let opening_at = suffix.find(['“', '"'])?;
+    let intro = suffix[..opening_at]
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, ':' | ',' | '–' | '—'));
+    if !(prefix.is_empty() && intro.is_empty())
+        && !matches!(
+            intro.to_ascii_lowercase().as_str(),
+            "says" | "said" | "reads" | "tells us" | "jesus said" | "jesus says"
+        )
+    {
+        return None;
+    }
+    let (quote, _) = opening_quote(&suffix[opening_at..])?;
+    (quote.split_whitespace().count() >= 5).then_some(quote)
+}
+
+pub(crate) fn standalone_quote(text: &str) -> Option<&str> {
+    let (quote, rest) = opening_quote(text)?;
+    rest.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';'))
+        .is_empty()
+        .then_some(quote)
+}
+
+fn opening_quote(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    let (tail, close) = match text.chars().next()? {
+        '“' => (text.strip_prefix('“')?, '”'),
+        '"' => (text.strip_prefix('"')?, '"'),
+        _ => return None,
+    };
+    tail.split_once(close)
+}
+
+/// Find verse wording beside a typed reference or in the preceding quote paragraph.
 fn quote_of(para: &Para, prev: Option<&Para>, reference: &PassageReference) -> String {
     let text = &para.text;
+    if para.refs.len() == 1 {
+        if let Some(quote) = quote_after_reference(text, reference) {
+            return quote.to_string();
+        }
+    }
     let wanted = pystr::strip(&reference.source_text);
     let at = if wanted.is_empty() {
         None

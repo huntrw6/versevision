@@ -9,6 +9,7 @@ use super::versions::{check_version_against_quote, resolve_note_versions};
 use crate::bibles::{BiblePassages, ResolvedPassage};
 use crate::config::{AppConfig, SlideConfig};
 use crate::fitting::{text_width_units, wrap_body_lines};
+use crate::notes::classifier::standalone_quote;
 use crate::notes::models::{DocumentItem, PointItem, SkipCategory, VerseItem};
 use crate::notes::trace::emit;
 use crate::notes::{classify_document_traced, Shortcuts, TraceSink};
@@ -22,6 +23,83 @@ use crate::references::PassageReference;
 use crate::slides::{first_truthy, placeholder_passages, plan_slides};
 use crate::trace_fields;
 use crate::versions::canonical_version;
+
+pub(super) const INFERRED_REFERENCE: &str = "reference inferred from quoted wording";
+
+fn infer_quoted_references<B: BiblePassages + ?Sized>(
+    items: &mut [DocumentItem],
+    bible: &B,
+    preferred: Option<&str>,
+    trace: &mut dyn TraceSink,
+) {
+    for item in items {
+        let DocumentItem::Review(review) = item else {
+            continue;
+        };
+        if review.reason != "quoted text with no reference" {
+            continue;
+        }
+        let Some(quote) = standalone_quote(&review.text) else {
+            continue;
+        };
+        let mut matches = bible.find_quote(quote);
+        let Some(first) = matches.first() else {
+            continue;
+        };
+        if matches
+            .iter()
+            .any(|r| r.book_id != first.book_id || r.spans != first.spans)
+        {
+            let mut names: Vec<_> = matches.iter().map(|r| r.normalized_text.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            review.reason = format!(
+                "quoted wording matches multiple passages ({}); add the intended reference",
+                names.into_iter().take(4).collect::<Vec<_>>().join(", ")
+            );
+            continue;
+        }
+        matches.retain(|r| r.version.is_some());
+        if matches.is_empty() {
+            review.reason = "quoted wording found in a local Bible with an unrecognized translation; add the reference and translation".to_string();
+            continue;
+        }
+        matches.sort_by_key(|r| (r.version.as_deref() != preferred, r.version.clone()));
+        matches.dedup_by(|a, b| a.version == b.version);
+        if matches.len() > 1 && matches[0].version.as_deref() != preferred {
+            review.reason = format!(
+                "quoted wording matches {} in several translations; add the translation you want",
+                matches[0].normalized_text,
+            );
+            continue;
+        }
+        let mut reference = matches.remove(0);
+        let warning = if matches.is_empty() {
+            format!(
+                "{INFERRED_REFERENCE}; confirm {}",
+                reference.normalized_text
+            )
+        } else {
+            format!(
+                "{INFERRED_REFERENCE} shared by multiple translations; confirm {}",
+                reference.normalized_text
+            )
+        };
+        emit(
+            trace,
+            "reference_from_quote",
+            trace_fields! { "line" => review.line, "reference" => reference.normalized_text, "version" => reference.version },
+        );
+        // No reference was typed. Keep that distinct from written references without passing the quote to providers.
+        reference.source_text.clear();
+        *item = DocumentItem::Verse(VerseItem {
+            line: review.line,
+            reference,
+            warnings: vec![warning],
+            quoted: quote.to_string(),
+        });
+    }
+}
 
 /// The reasons of a left-out line that are firm: nothing to look at.
 const FIRM_LEFT_OUT: [&str; 8] = [
@@ -237,6 +315,19 @@ pub async fn plan_notes<B: BiblePassages + ?Sized>(
         Shortcuts::default(),
         trace,
     )?;
+    if !options.no_fetch
+        && config.verses.version_from_quote == crate::config::VersionFromQuote::Use
+        && config.verses.version_source != crate::config::VersionSource::Required
+    {
+        if let Some(bible) = bible {
+            let preferred = options
+                .default_version
+                .as_deref()
+                .or(config.bible.default_version.as_deref())
+                .and_then(canonical_version);
+            infer_quoted_references(&mut document.items, bible, preferred, trace);
+        }
+    }
     let mut result = NotesImportResult {
         fetched: !options.no_fetch,
         verse_count: 0,
@@ -247,6 +338,7 @@ pub async fn plan_notes<B: BiblePassages + ?Sized>(
             looks: None,
         },
         decisions: Vec::new(),
+        verse_duplicate_keys: Default::default(),
         notices: Vec::new(),
         skipped: Vec::new(),
         review: Vec::new(),
@@ -463,7 +555,11 @@ pub async fn plan_notes<B: BiblePassages + ?Sized>(
                         .filter(|w| !noted.contains(w))
                         .cloned(),
                 );
-                let source_text = strip(&verse.reference.source_text).to_string();
+                let source_text = if verse.reference.source_text.is_empty() {
+                    verse.quoted.clone()
+                } else {
+                    strip(&verse.reference.source_text).to_string()
+                };
                 let Some(reference) = resolved.reference.clone() else {
                     result.failed.push(ProblemEntry {
                         line,
@@ -597,6 +693,16 @@ pub async fn plan_notes<B: BiblePassages + ?Sized>(
                     None,
                     slides.len(),
                 )?;
+                if config.notes.duplicates == crate::config::Duplicates::Drop && count > 0 {
+                    let mut verses: Vec<_> =
+                        passage.verses.iter().map(|verse| verse.key()).collect();
+                    verses.sort_unstable();
+                    verses.dedup();
+                    let key = (casefold(&passage.resolved_version), verses);
+                    result
+                        .verse_duplicate_keys
+                        .insert(decisions.list.len() - 1, key);
+                }
             }
             DocumentItem::Review(review) => {
                 let source = Source {

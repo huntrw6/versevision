@@ -7,8 +7,8 @@ use pollster::block_on;
 
 use super::*;
 use crate::bibles::{
-    BibleError, BibleProvider, BibleVerse, InMemoryBible, ProviderHealth, ProviderRegistry,
-    ResolvedPassage,
+    BibleError, BiblePassages, BibleProvider, BibleVerse, InMemoryBible, ProviderHealth,
+    ProviderRegistry, ResolvedPassage,
 };
 use crate::config::{AppConfig, Numbering, VersionSource};
 use crate::notes::models::{PointItem, PointRole};
@@ -16,7 +16,7 @@ use crate::notes::{TraceLog, TraceSink};
 use crate::plan::{
     DecisionKind, NotesImportResult, PlanError, PlanOptions, ReviewChoices, SlideKind, Tier,
 };
-use crate::references::PassageReference;
+use crate::references::{parse_references_with, PassageReference};
 use crate::versions::BibleVersion;
 use crate::workflow::points::{is_numbered_label, strip_period, title_case};
 
@@ -38,11 +38,11 @@ fn bible(versions: &[&str], books: &[&str]) -> InMemoryBible {
     InMemoryBible::new(table)
 }
 
-fn plan_with(
+fn plan_with<B: BiblePassages>(
     text: &str,
     config: &AppConfig,
     default_version: Option<&str>,
-    bible: &InMemoryBible,
+    bible: &B,
 ) -> (Result<NotesImportResult, PlanError>, TraceLog) {
     let options = PlanOptions {
         default_version: default_version.map(str::to_string),
@@ -400,6 +400,183 @@ fn the_saved_default_is_used_when_none_is_given() {
     config.bible.default_version = Some("niv".into());
     let (result, _) = plan_with("John 3:1\n", &config, None, &b);
     assert_eq!(versions_of(&result.unwrap()), ["NIV"]);
+}
+
+#[test]
+fn wording_after_a_reference_also_identifies_the_version() {
+    let mut table = IndexMap::new();
+    table.insert(
+        "NKJV John 10:10".into(),
+        "The thief does not come except to steal and to kill and to destroy".into(),
+    );
+    table.insert("NLT John 10:10".into(), "The thief’s purpose is to steal and kill and destroy. My purpose is to give them a rich and satisfying life.".into());
+    let b = InMemoryBible::new(table);
+    let quote = "“My purpose is to give them a rich and satisfying life.”";
+    for prefix in [
+        "John 10:10 ",
+        "John 10:10 says ",
+        "In John 10:10: Jesus said: ",
+    ] {
+        let source = format!("{prefix}{quote}\n");
+        let (result, _) = plan_with(&source, &AppConfig::default(), Some("NKJV"), &b);
+        let result = result.unwrap();
+        assert_eq!(versions_of(&result), ["NLT"], "{prefix}");
+    }
+    let source = format!("John 10:10 says, {quote} That is the promise.");
+    let (result, _) = plan_with(&source, &AppConfig::default(), Some("NKJV"), &b);
+    assert_eq!(versions_of(&result.unwrap()), ["NLT"]);
+    let (result, _) = plan_with(
+        &format!("John 10:10 (NKJV) {quote}"),
+        &AppConfig::default(),
+        Some("NLT"),
+        &b,
+    );
+    assert_eq!(versions_of(&result.unwrap()), ["NKJV"]);
+}
+
+#[test]
+fn wording_near_an_incidental_reference_does_not_bypass_review() {
+    let b = bible(&["NKJV"], &["John"]);
+    let mut cfg = AppConfig::default();
+    cfg.verses.version_from_quote = crate::config::VersionFromQuote::Off;
+    for input in [
+        "We discussed John 3:1 (NKJV) last week. “The meeting lasted longer than expected.”",
+        "In John 3:1 (NKJV), “the meeting ran late on Tuesday” is not a line of Scripture.",
+    ] {
+        let result = plan_with(input, &cfg, None, &b).0.unwrap();
+        assert!(result.slide_plan.slides.is_empty(), "{input}");
+        assert!(!result.review.is_empty(), "{input}");
+    }
+}
+
+#[test]
+fn wording_inferences_neither_change_the_running_version_nor_displace_written_verses() {
+    struct OneQuote(InMemoryBible);
+    impl BiblePassages for OneQuote {
+        async fn fetch(
+            &self,
+            reference: &PassageReference,
+            trace: &mut dyn TraceSink,
+        ) -> Result<ResolvedPassage, BibleError> {
+            self.0.fetch(reference, trace).await
+        }
+        fn description(&self) -> String {
+            self.0.description()
+        }
+        fn find_quote(&self, quote: &str) -> Vec<PassageReference> {
+            let reference = if quote.starts_with("Another") {
+                "John 3:1-2 NLT"
+            } else {
+                "John 3:1 NLT"
+            };
+            parse_references_with(reference, None).unwrap().references
+        }
+    }
+    let b = OneQuote(bible(&["NKJV", "NLT"], &["John"]));
+    let mut cfg = AppConfig::default();
+    cfg.bible.default_version = Some("NLT".into());
+    cfg.notes.duplicates = crate::config::Duplicates::Drop;
+    let quote = "“A long standalone quotation for the local Bible lookup”";
+    let input = format!("John 3:1 NKJV\n\n{quote}\n\n\n\nJohn 3:2\n");
+    let result = plan_with(&input, &cfg, None, &b).0.unwrap();
+    assert_eq!(versions_of(&result), ["NKJV", "NLT", "NKJV"]);
+    assert_eq!(after(&result, &ReviewChoices::default()).0.len(), 2);
+
+    let input = format!("{quote}\n\n{quote}\n\n\n\nJohn 3:1 NLT\n");
+    let result = plan_with(&input, &cfg, None, &b).0.unwrap();
+    let ids: Vec<_> = result.decisions.iter().map(|d| d.id).collect();
+    assert_eq!(ids.len(), 3);
+    let mut log = TraceLog::default();
+    let written_only = apply_review_choices(&result, &ReviewChoices::default(), &mut log);
+    assert_eq!(written_only.slides.len(), 1);
+    assert_eq!(written_only.slides[0].source_passage_index, 2);
+    let all = apply_review_choices(&result, &choose(&[], &ids[..2], &[]), &mut log);
+    assert_eq!(all.slides, written_only.slides);
+    let only_inferred = apply_review_choices(&result, &choose(&[ids[2]], &ids[..2], &[]), &mut log);
+    assert_eq!(only_inferred.slides.len(), 1);
+    assert_eq!(only_inferred.slides[0].source_passage_index, 0);
+
+    let range_quote = "“Another standalone quotation covering two consecutive verses”";
+    let input = format!("{range_quote}\n\n\n\nJohn 3:1,2 NLT\n");
+    let result = plan_with(&input, &cfg, None, &b).0.unwrap();
+    assert_eq!(result.decisions.len(), 2);
+    let written_only = apply_review_choices(&result, &ReviewChoices::default(), &mut log);
+    let all = apply_review_choices(
+        &result,
+        &choose(&[], &[result.decisions[0].id], &[]),
+        &mut log,
+    );
+    assert_eq!(all.slides, written_only.slides);
+}
+
+#[test]
+fn wording_without_a_reference_only_plans_a_unique_match() {
+    struct IndexedBible(InMemoryBible);
+    impl BiblePassages for IndexedBible {
+        async fn fetch(
+            &self,
+            reference: &PassageReference,
+            trace: &mut dyn TraceSink,
+        ) -> Result<ResolvedPassage, BibleError> {
+            assert!(
+                reference.source_text.is_empty(),
+                "do not send quote text to the provider"
+            );
+            self.0.fetch(reference, trace).await
+        }
+        fn description(&self) -> String {
+            self.0.description()
+        }
+        fn find_quote(&self, quote: &str) -> Vec<PassageReference> {
+            let matches: &[&str] = match quote {
+                "Let this lengthy quotation lead us to a unique verse" => {
+                    &["John 3:1 NLT", "John 3:1 NIV"]
+                }
+                "Parallel passages share these words in more than one place" => {
+                    &["John 3:1 NLT", "John 3:2 NLT"]
+                }
+                _ => &[],
+            };
+            matches
+                .iter()
+                .map(|r| parse_references_with(r, None).unwrap().references.remove(0))
+                .collect()
+        }
+    }
+    let b = IndexedBible(bible(&["NLT", "NIV"], &["John"]));
+    let input = "“Let this lengthy quotation lead us to a unique verse”\n\n“Parallel passages share these words in more than one place”\n\n“Ordinary prose should stay available for the operator to review”\n";
+    let mut cfg = AppConfig::default();
+    cfg.bible.default_version = Some("NIV".into());
+    let mut trace = TraceLog::default();
+    let result = block_on(plan_notes(
+        input,
+        &cfg,
+        &PlanOptions::default(),
+        Some(&b),
+        &mut trace,
+    ))
+    .unwrap();
+    assert_eq!(versions_of(&result), ["NIV"]);
+    assert_eq!(result.decisions[0].tier, Tier::Warning);
+    assert!(result.review[0].problem.contains("multiple passages"));
+    assert!(result.review[1].problem.contains("no reference"));
+    assert_eq!(result.slide_plan.slides.len(), 1);
+    assert!(!build_report(&result, "notes.txt").clean);
+    let id = result.decisions[0].id;
+    assert!(after(&result, &ReviewChoices::default()).0.is_empty());
+    assert_eq!(after(&result, &choose(&[], &[id], &[])).0.len(), 1);
+    assert!(after(&result, &choose(&[id], &[id], &[])).0.is_empty());
+    cfg.bible.default_version = Some("NKJV".into());
+    let result = block_on(plan_notes(
+        input,
+        &cfg,
+        &PlanOptions::default(),
+        Some(&b),
+        &mut trace,
+    ))
+    .unwrap();
+    assert!(result.slide_plan.slides.is_empty());
+    assert!(result.review[0].problem.contains("several translations"));
 }
 
 #[test]

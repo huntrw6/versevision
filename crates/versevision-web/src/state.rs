@@ -42,6 +42,13 @@ pub enum BibleHandle {
 }
 
 impl BiblePassages for BibleHandle {
+    fn find_quote(&self, quote: &str) -> Vec<PassageReference> {
+        match self {
+            Self::Sources(sources) => sources.find_quote(quote),
+            Self::Memory(memory) => memory.find_quote(quote),
+        }
+    }
+
     async fn fetch(
         &self,
         reference: &PassageReference,

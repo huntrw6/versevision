@@ -18,6 +18,9 @@ indexmap.workspace = true
 thiserror.workspace = true
 regex.workspace = true
 fancy-regex.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+quick-xml = "0.41"
+zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 # Same reqwest as StagePilot (0.13, no default features, rustls without a bundled crypto provider). StagePilot installs
 # the `ring` provider itself; `Client` creation here installs it when no provider is installed yet (see http.rs).
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
