@@ -1,11 +1,10 @@
-VerseVision turns sermon notes (PDF, Word, text, Markdown, HTML) into ProPresenter 19 slides, in document order: one slide per point and per verse piece, with review tiers, themes, history and undo.
+VerseVision turns sermon notes into Bible verse and sermon-point slides for ProPresenter.
 
-**1.0.0** is the Rust rewrite of the 0.38 Python app. It is one program with no Python install, it runs on macOS (Intel and Apple Silicon), Windows and Linux, and it is the same program that StagePilot bundles.
+## What's new in 1.1.0
 
-- `versevision serve --open` opens the page on your computer (http://127.0.0.1:8777/). Import, Replace and Append work on ProPresenter without restarting it, with undo.
-- Verse text comes from API.Bible, YouVersion or ESV. On a fresh install the page asks for a Bible key before it accepts a file, with a button that opens Config > Bible keys.
-- Inside StagePilot, verse text is served by StagePilot's service and needs no key.
+- **Recognize the translation from a quote.** With wording detection enabled, VerseVision can match a quotation that follows a reference against installed ProPresenter Bibles. It keeps any translation you wrote explicitly.
+- **Suggest missing references.** A standalone quote can suggest a passage when the local match is unambiguous. You must approve the suggestion in the web review before it can be imported. The CLI leaves these suggestions out of imports.
+- **Simpler review.** The Warnings and Good groups show their counts without the extra subtitles.
+- **License.** VerseVision is now distributed under the GNU General Public License, version 3 only.
 
-**Download** the file for your computer, unpack it and read START-HERE.txt. These builds are not signed: macOS and Windows will ask you to confirm the first start (START-HERE.txt shows how). Check a download with `SHA256SUMS`.
-
-The old Python app is kept at the git tag `python-final`.
+Unpack your download and follow the bundled `START-HERE.txt`. These builds are unsigned. `SHA256SUMS` lets you verify the downloaded archive.

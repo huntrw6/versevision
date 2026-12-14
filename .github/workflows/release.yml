@@ -71,6 +71,7 @@ jobs:
           name="versevision-${GITHUB_REF_NAME}-${{ matrix.slug }}"
           mkdir -p "pack/$name"
           cp "target/release/${{ matrix.file }}" LICENSE COPYRIGHT "pack/$name/"
+          cp proto/source/propresenter19/UPSTREAM_LICENSE "pack/$name/PROPRESENTER-PROTO-LICENSE.txt"
           cp docs/START-HERE.txt "pack/$name/START-HERE.txt"
           cd pack
           if [ "${{ matrix.pack }}" = zip ]; then
@@ -125,5 +126,5 @@ jobs:
           case "${GITHUB_REF_NAME}" in
             *-*) echo "pre-release ${GITHUB_REF_NAME}: stable stays where it is"; exit 0;;
           esac
-          git push --force origin "${GITHUB_SHA}:refs/heads/stable"
+          git push origin "${GITHUB_SHA}:refs/heads/stable"
           git ls-remote origin refs/heads/stable
