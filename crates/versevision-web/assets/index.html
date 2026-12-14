@@ -683,8 +683,8 @@ function drawReview(r){
   state.skip = new Set(); state.include = new Set(); state.reject = new Set(); state.edits = {}; show('recheck', false);
   const groups = [
     ['e','Errors: need your decision', r.review.error, true],
-    ['w','Warnings: a rule was a guess', r.review.warning.concat(r.review.left_out_warning), true],
-    ['g','Good: no guesses were needed', r.review.good, false],
+    ['w','Warnings', r.review.warning.concat(r.review.left_out_warning), true],
+    ['g','Good', r.review.good, false],
   ];
   for(const [cls,title,rows,open] of groups){
     const d = el('details', cls); if(open && rows.length) d.open = true;
