@@ -7,6 +7,12 @@ use crate::notes::TraceSink;
 use crate::plan::{NotesImportResult, PlannedSlide, ReviewChoices, SlideKind, SlidePlan};
 use crate::trace_fields;
 
+pub fn requires_reference_approval(reasons: &[String]) -> bool {
+    reasons
+        .iter()
+        .any(|r| r.starts_with(super::notes::INFERRED_REFERENCE))
+}
+
 /// The slides after your choices in the review. `choices.skip`: decisions whose slides you switched off. `choices.include`: left-out
 /// lines you chose to add as a slide; each goes where the line stood in the document (`\f` in `add_text` separates slides).
 /// `choices.reject_fixes`: an automatic fix you did not approve, so the point goes in as you wrote it. Ids are the decision ids of
@@ -37,8 +43,25 @@ pub fn apply_review_choices(
         );
     }
     let mut drop = std::collections::BTreeSet::new();
+    let selected = |d: &crate::plan::Decision, inferred: bool| {
+        !choices.skip.contains(&d.id) && (!inferred || choices.include.contains(&d.id))
+    };
+    // Written references keep priority; an unapproved inference never takes a slot.
+    let mut seen: std::collections::BTreeSet<_> = result
+        .decisions
+        .iter()
+        .filter(|d| !requires_reference_approval(&d.reasons) && selected(d, false))
+        .filter_map(|d| result.verse_duplicate_keys.get(&d.id))
+        .collect();
     for d in &result.decisions {
-        if choices.skip.contains(&d.id) {
+        let inferred = requires_reference_approval(&d.reasons);
+        if !selected(d, inferred)
+            || (inferred
+                && result
+                    .verse_duplicate_keys
+                    .get(&d.id)
+                    .is_some_and(|key| !seen.insert(key)))
+        {
             drop.extend(d.first_slide..d.first_slide + d.slide_count);
         }
     }

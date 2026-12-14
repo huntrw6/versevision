@@ -295,6 +295,12 @@ async fn run_inner<B: BiblePassages + ?Sized>(
         None => document_title(&request.source, &request.source_name)
             .map_err(|e| VvError::new(crate::errors::Kind::Other("ValueError"), e.to_string()))?,
     };
+    let inferred = plan
+        .result
+        .decisions
+        .iter()
+        .any(|d| versevision_core::workflow::review::requires_reference_approval(&d.reasons));
+    let mut cli_choices = ReviewChoices::default();
     if !request.add_line.is_empty() {
         let wanted: BTreeSet<usize> = request.add_line.iter().copied().collect();
         let chosen_ids: BTreeSet<usize> = plan
@@ -316,20 +322,31 @@ async fn run_inner<B: BiblePassages + ?Sized>(
                 "--add-line {number}: that line is not one the importer left out, so there is nothing to add"
             ));
         }
-        let choices = ReviewChoices {
-            skip: BTreeSet::new(),
-            include: chosen_ids,
-            reject_fixes: BTreeSet::new(),
-        };
-        let new_plan = match ctx.run.as_mut() {
-            Some(run) => apply_review_choices(&plan.result, &choices, run),
-            None => apply_review_choices(
-                &plan.result,
-                &choices,
-                &mut versevision_core::notes::trace::NoTrace,
-            ),
-        };
-        plan.result.slide_plan = new_plan;
+        cli_choices.include = chosen_ids;
+        if !inferred || request.dry_run {
+            let mut preview = cli_choices.clone();
+            if request.dry_run {
+                preview.include.extend(
+                    plan.result
+                        .decisions
+                        .iter()
+                        .filter(|d| {
+                            versevision_core::workflow::review::requires_reference_approval(
+                                &d.reasons,
+                            )
+                        })
+                        .map(|d| d.id),
+                );
+            }
+            plan.result.slide_plan = match ctx.run.as_mut() {
+                Some(run) => apply_review_choices(&plan.result, &preview, run),
+                None => apply_review_choices(
+                    &plan.result,
+                    &preview,
+                    &mut versevision_core::notes::trace::NoTrace,
+                ),
+            };
+        }
     }
     let mut report = report_value(&plan, &request.source_name);
     let mode_name = if request.replace {
@@ -382,6 +399,14 @@ async fn run_inner<B: BiblePassages + ?Sized>(
         *st_report = Some(report);
         outcome.exit_code = code;
         return Ok(());
+    }
+    if inferred {
+        let mut trace = versevision_core::notes::trace::NoTrace;
+        plan.result.slide_plan = apply_review_choices(&plan.result, &cli_choices, &mut trace);
+        if plan.result.slide_plan.slides.is_empty() {
+            return Err(VvError::general("No approved slides. Enter the inferred references in the notes or approve them in the web review."));
+        }
+        outcome.warnings.push("Inferred Scripture references were skipped. To import them, enter them in the notes or approve them in the web review.".into());
     }
     let applied: ApplyResult = if editing && request.in_place {
         let target = target

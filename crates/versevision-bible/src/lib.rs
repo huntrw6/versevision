@@ -26,6 +26,7 @@ mod secret;
 mod sources;
 mod stagepilot;
 mod usfm;
+mod wording;
 mod youversion;
 
 pub use api_bible::{verse_text as api_bible_verse_text, ApiBibleProvider};

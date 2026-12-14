@@ -2195,9 +2195,11 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "fancy-regex",
+ "flate2",
  "indexmap",
  "percent-encoding",
  "pollster",
+ "quick-xml",
  "regex",
  "reqwest",
  "rustls",
@@ -2208,6 +2210,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "versevision-core",
+ "zip",
 ]
 
 [[package]]

@@ -98,6 +98,18 @@ pub fn build_report(plan: &NotesImportResult, source_name: &str) -> ReviewReport
             status: LineStatus::NeedsApproval,
         })
     }));
+    flagged.extend(decisions.iter().filter_map(|d| {
+        let reason = d
+            .reasons
+            .iter()
+            .find(|r| r.starts_with(super::notes::INFERRED_REFERENCE))?;
+        Some(ReviewLine {
+            line: d.line,
+            text: d.text.clone(),
+            detail: reason.clone(),
+            status: LineStatus::NeedsApproval,
+        })
+    }));
     flagged.sort_by_key(|row| row.line);
     ReviewReport {
         source: source_name.to_string(),
