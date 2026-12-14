@@ -26,6 +26,10 @@ pub struct ResolvedVerse {
     pub why: String,
 }
 
+fn is_inferred(item: &VerseItem) -> bool {
+    item.reference.source_text.is_empty() && !item.quoted.is_empty()
+}
+
 /// `resolve_note_versions`: give every verse a version: its own, else the nearest explicit one above (`verses.version_source =
 /// above`), else the default. Writes the `version` trace record of every verse.
 pub fn resolve_note_versions(
@@ -41,15 +45,25 @@ pub fn resolve_note_versions(
         .filter(|d| !d.is_empty())
         .and_then(canonical_version);
     let verses = document.verses();
-    let references: Vec<&PassageReference> = verses.iter().map(|v| &v.reference).collect();
+    let references: Vec<&PassageReference> = verses
+        .iter()
+        .filter(|v| !is_inferred(v))
+        .map(|v| &v.reference)
+        .collect();
     let source_name = match source {
         VersionSource::Above => "above",
         VersionSource::Default => "default",
         VersionSource::Required => "required",
     };
     let mut last_explicit_line = 0;
-    for (index, item) in verses.iter().enumerate() {
+    let mut written_index = 0;
+    for item in &verses {
         let reference = &item.reference;
+        let inferred = is_inferred(item);
+        let pair = !inferred && is_comparison_pair(&references, written_index);
+        if !inferred {
+            written_index += 1;
+        }
         for warning in &item.warnings {
             if warning.contains("read as") || warning.contains("unrecognized") {
                 let suffix = if warning.contains("unrecognized") {
@@ -65,8 +79,7 @@ pub fn resolve_note_versions(
             }
         }
         if let Some(version) = reference.version.as_deref().filter(|v| !v.is_empty()) {
-            let pair = is_comparison_pair(&references, index);
-            if !pair {
+            if !pair && !inferred {
                 // a comparison pair never sets the version for later verses
                 last_explicit = Some(version.to_string());
                 last_explicit_line = item.line;
@@ -78,8 +91,8 @@ pub fn resolve_note_versions(
                     "line" => item.line,
                     "reference" => reference.normalized_text,
                     "version" => version,
-                    "how" => "written on the verse",
-                    "sets_version_for_later_verses" => !pair,
+                    "how" => if inferred { "inferred from the quoted wording" } else { "written on the verse" },
+                    "sets_version_for_later_verses" => !pair && !inferred,
                     "note" => if pair { "same passage appears next to it in another version: a comparison pair, so it does not set the version for later verses" } else { "" },
                 },
             );

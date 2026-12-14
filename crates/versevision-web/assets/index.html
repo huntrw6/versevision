@@ -665,7 +665,7 @@ function render(r){
 
   const go = $('go');
   go.textContent = r.mode==='new' ? 'Create' : r.mode==='replace' ? 'Replace' : 'Append';
-  go.disabled = s.slides===0;
+  updateCount();
   $('actionNote').textContent = (r.mode==='new' ? 'Nothing existing changes.' : 'The original is backed up first.') + ' ProPresenter stays open.' + (r.run_id ? '  Log: ' + r.run_id : '');
 }
 function addControl(x, it, ctl, mid){
@@ -702,9 +702,16 @@ function drawReview(r){
         mid.append(el('div','x fixnote',''));
       }
       if(x.slides.length){
-        const cb = el('input'); cb.type='checkbox'; cb.checked = true; cb.title='Include this in the import';
-        cb.onchange = ()=>{ if(cb.checked) state.skip.delete(x.id); else state.skip.add(x.id); it.classList.toggle('off', !cb.checked); updateCount(); };
-        ctl.append(cb);
+        const inferred = x.reasons.some(why=>why.startsWith('reference inferred from quoted wording'));
+        const cb = el('input'); cb.type='checkbox'; cb.checked = !inferred; cb.title='Include this in the import';
+        if(inferred){ state.skip.add(x.id); it.classList.add('off'); }
+        cb.onchange = ()=>{
+          if(cb.checked){ state.skip.delete(x.id); if(inferred) state.include.add(x.id); }
+          else { state.skip.add(x.id); if(inferred) state.include.delete(x.id); }
+          it.classList.toggle('off', !cb.checked); updateCount();
+        };
+        if(inferred){ const label = el('label','add'); label.append(cb, document.createTextNode('Approve inferred reference')); ctl.append(label); }
+        else ctl.append(cb);
       }
       if(cls!=='g' && r.lines && r.lines[String(x.line)] !== undefined){
         const eb = el('button','mini','Edit'); eb.onclick = ()=>{
@@ -727,7 +734,7 @@ function drawReview(r){
       const ctl = el('div','ctl'); addControl(x, it, ctl, mid); it.append(ctl); d.append(it); } box.append(d); }
   $('flagCount').textContent = '';
 }
-function updateCount(){ const r = state.current.report; const n = r.summary.slides + state.include.size - [...state.skip].reduce((a,id)=>a+((r.decisions.find(d=>d.id===id)||{slides:[]}).slides.length),0); $('go').disabled = n<=0; }
+function updateCount(){ const r = state.current.report; const n = r.summary.slides + r.decisions.filter(d=>!d.slides.length && state.include.has(d.id)).length - [...state.skip].reduce((a,id)=>a+((r.decisions.find(d=>d.id===id)||{slides:[]}).slides.length),0); $('go').disabled = n<=0; }
 $('recheck').onclick = async ()=>{
   if(!state.current) return;
   $('recheck').disabled = true; show('result', false); show('progress', true); $('progMsg').textContent='Checking again\u2026';

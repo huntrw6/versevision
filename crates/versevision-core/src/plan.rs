@@ -158,6 +158,9 @@ pub struct NotesImportResult {
     pub point_count: usize,
     pub slide_plan: SlidePlan,
     pub decisions: Vec<Decision>,
+    /// Internal keys for the resolved version and set of verses in each decision.
+    #[serde(skip)]
+    pub(crate) verse_duplicate_keys: std::collections::BTreeMap<usize, (String, Vec<String>)>,
     /// Adjustments the tool made.
     pub notices: Vec<ProblemEntry>,
     /// Left out on purpose.

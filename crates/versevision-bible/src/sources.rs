@@ -29,6 +29,7 @@ use versevision_core::references::{casefold, PassageReference};
 use crate::keys::KeyStore;
 use crate::provider::AnyProvider;
 use crate::stagepilot::{service_label, InstallationAuth, StagePilotProvider, SERVICE_VERSIONS};
+use crate::wording::WordingLookup;
 
 /// The name the service's stored provider has in the registry (and in the scripture cache's keys).
 pub const SERVICE_PROVIDER: &str = "stagepilot";
@@ -53,6 +54,7 @@ pub struct BibleSources {
     keys: Arc<dyn KeyStore>,
     auth: Option<Arc<dyn InstallationAuth>>,
     source: BibleSource,
+    wording: WordingLookup,
 }
 
 impl std::fmt::Debug for BibleSources {
@@ -106,6 +108,7 @@ impl BibleSources {
             keys,
             auth,
             source,
+            wording: WordingLookup::default(),
         }
     }
 
@@ -187,6 +190,10 @@ impl BibleSources {
 }
 
 impl BiblePassages for BibleSources {
+    fn find_quote(&self, quote: &str) -> Vec<PassageReference> {
+        self.wording.find(quote)
+    }
+
     async fn fetch(
         &self,
         reference: &PassageReference,
