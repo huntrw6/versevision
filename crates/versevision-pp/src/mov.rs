@@ -587,6 +587,10 @@ fn encode_with(tools: Vec<(&'static str, PathBuf)>, input: &[u8], extension: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// The converter tests make scratch folders in the shared temp folder, and one of them counts them: they take turns.
+    static TURN: Mutex<()> = Mutex::new(());
 
     #[test]
     fn without_a_converter_the_reason_says_what_to_do() {
@@ -599,6 +603,9 @@ mod tests {
 
     #[test]
     fn a_converter_that_fails_or_makes_nothing_is_reported_and_leaves_no_files() {
+        let _turn = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = fs::read_dir(std::env::temp_dir())
             .map(|d| {
                 d.filter_map(|e| e.ok())
@@ -633,6 +640,9 @@ mod tests {
 
     #[test]
     fn strange_extensions_cannot_name_a_path() {
+        let _turn = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let why = encode_with(
             vec![("ffmpeg", PathBuf::from("/bin/false"))],
             b"x",
