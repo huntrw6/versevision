@@ -605,7 +605,7 @@ function updateHelp(){
   $('targetBtn').classList.toggle('need', need);
   $('drop').classList.toggle('locked', need);
   $('drop').setAttribute('aria-disabled', need ? 'true' : 'false');
-  $('dropHint').textContent = need ? 'Pick a presentation first' : 'or click to pick a file';
+  $('dropHint').textContent = need ? 'Pick a presentation first' : 'or click to pick files';
   
 }
 document.querySelectorAll('#mode button').forEach(b=>b.onclick = ()=>setMode(b.dataset.mode));
@@ -707,7 +707,7 @@ function render(r){
   if(r.graphics) stats.append(stat(gfx,'graphics'));
   stats.append(stat(s.errors,'errors', s.errors?'flag':'good'), stat(s.warnings,'warnings', s.warnings?'flag':'good'), stat(s.good,'good','good'));
   const b = $('banner'); b.replaceChildren();
-  if(s.slides===0 && !gfx) b.append(banner('bad','No slides found in this file.'));
+  if(s.slides===0 && !gfx) b.append(banner('bad','No slides found in these files.'));
   else if(s.slides===0) b.append(banner('info','No notes in this drop: '+gfx+' graphic'+(gfx===1?'':'s')+' will be added as slides.'));
 
   else if(s.errors-(s.fixes||0)>0) b.append(banner('bad',(s.errors-(s.fixes||0))+' line'+((s.errors-(s.fixes||0))===1?'':'s')+' could not be decided. They are skipped unless you fix them below.'));
