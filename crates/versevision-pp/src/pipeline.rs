@@ -124,6 +124,12 @@ pub struct Ctx {
     /// `runlog.wrap_progress`: every progress message is also an `progress` event of the run.
     pub log_progress: bool,
     pub progress_sink: Option<ProgressSink>,
+    /// Pictures and videos to add as slides in this import (set by the caller; `None` for a notes-only import).
+    pub graphics: Option<crate::graphics::GraphicsJob>,
+    /// The playlist a NEW presentation is added to (`None`: only the library).
+    pub playlist: Option<String>,
+    /// What `graphics` became: the copies in the media folder. Filled while the file is written.
+    pub staged: Vec<crate::graphics::StagedGraphic>,
 }
 
 impl Ctx {
@@ -139,6 +145,9 @@ impl Ctx {
             timing: Timing::default(),
             log_progress: false,
             progress_sink: None,
+            graphics: None,
+            playlist: None,
+            staged: Vec::new(),
         }
     }
 
@@ -2017,6 +2026,56 @@ fn wait_listed(
     (false, problem, String::new())
 }
 
+/// Copy the pictures and videos of this import into ProPresenter's media folder (nothing when the import has none) and remember what was
+/// made, so a failed import can take the copies out again.
+fn stage_job_graphics(
+    ctx: &mut Ctx,
+    transport: &dyn Transport,
+    work: &Path,
+) -> VvResult<Vec<crate::graphics::StagedGraphic>> {
+    let Some(job) = ctx.graphics.clone() else {
+        return Ok(Vec::new());
+    };
+    ctx.progress(&format!(
+        "Copying {} graphic(s) into ProPresenter's media folder",
+        job.items.len()
+    ));
+    let staged = crate::graphics::stage_graphics(transport, &job.items, work)?;
+    ctx.event(
+        "graphics_staged",
+        "info",
+        json!({
+            "message": format!("{} graphic(s): {} copied, {} already there", staged.len(),
+                staged.iter().filter(|s| s.created).count(), staged.iter().filter(|s| !s.created).count()),
+            "files": staged.iter().map(|s| json!({"name": s.stored_name, "created": s.created})).collect::<Vec<_>>(),
+        }),
+    );
+    ctx.staged = staged.clone();
+    Ok(staged)
+}
+
+/// Add a new presentation to the end of a playlist. The playlist keeps working as it did; only an item is added.
+fn append_to_playlist(
+    ctx: &mut Ctx,
+    transport: &dyn Transport,
+    playlist: &str,
+    new_uuid: &str,
+    new_name: &str,
+) -> VvResult<Value> {
+    let mut items = items_of(&transport.api_get(&format!("/v1/playlist/{playlist}"))?)?;
+    let item_id = ctx.uuid().to_uppercase();
+    items.push(json!({
+        "id": {"uuid": item_id, "name": new_name, "index": items.len()},
+        "type": "presentation", "is_hidden": false, "is_pco": false,
+        "presentation_info": {"presentation_uuid": new_uuid, "arrangement_name": ""},
+    }));
+    for (index, item) in items.iter_mut().enumerate() {
+        set_index(item, index);
+    }
+    transport.api_put(&format!("/v1/playlist/{playlist}"), &Value::Array(items))?;
+    Ok(json!({"playlist": playlist, "item": item_id, "name": new_name, "presentation": new_uuid}))
+}
+
 /// `publish_new`: write the result as a NEW file. ProPresenter lists new files at once, so it never needs to restart.
 ///
 /// `base: None` is a fresh presentation named after the document; `base: Some(target)` a COPY of that presentation (with `clear_generated`
@@ -2043,7 +2102,7 @@ pub fn publish_new(
             "No template is configured; run versevision template setup",
         ));
     };
-    if plan.result.slide_plan.slides.is_empty() {
+    if plan.result.slide_plan.slides.is_empty() && ctx.graphics.is_none() {
         return Err(VvError::configuration("There are no slides to import"));
     }
     let node_name = config
@@ -2062,6 +2121,17 @@ pub fn publish_new(
             safe_presentation_name(title, "Sermon Notes"),
         ),
     };
+    // The library name becomes a folder name: it must be one ProPresenter has, and never a path.
+    if lib_name.is_empty()
+        || lib_name == ".."
+        || lib_name.contains(['/', '\\'])
+        || lib_name.chars().any(char::is_control)
+    {
+        return Err(VvError::new(
+            Kind::Document,
+            format!("“{lib_name}” is not a library name"),
+        ));
+    }
     let folder = transport.library_folder(&lib_name);
 
     let mut existing: BTreeSet<String> = BTreeSet::new();
@@ -2106,6 +2176,8 @@ pub fn publish_new(
     validate_template(&read_presentation(&fs::read(&template_local)?)?, definition)?;
     let out_local = work.path().join(format!("{name}.pro"));
     let mut writer = ctx.writer();
+    writer.graphics = stage_job_graphics(ctx, transport, work.path())?;
+    let graphic_count = writer.graphics.len();
     let now = ctx.now_micros().div_euclid(1_000_000);
     let written = if let Some(b) = base {
         let base_local = work.path().join("base.pro");
@@ -2142,7 +2214,16 @@ pub fn publish_new(
     };
     let remote_path = format!("{folder}/{name}.pro");
     ctx.progress("Adding it to ProPresenter");
-    transport.create_file(&out_local, &remote_path)?;
+    if let Err(error) = transport.create_file(&out_local, &remote_path) {
+        // a library name that is not one of ProPresenter's (the page only offers real ones)
+        if !std::path::Path::new(&folder).exists() && std::path::Path::new(&folder).is_absolute() {
+            return Err(VvError::new(
+                Kind::Document,
+                format!("ProPresenter has no library named “{lib_name}”"),
+            ));
+        }
+        return Err(error);
+    }
     steps.push(format!("placed {remote_path}"));
     ctx.event(
         "file_placed",
@@ -2182,7 +2263,7 @@ pub fn publish_new(
             &name,
             &lib_name,
             &plan.result.slide_plan,
-            plan.result.slide_plan.slides.len(),
+            plan.result.slide_plan.slides.len() + graphic_count,
             verify_timeout,
             Some(&check),
             &file_uuid_value,
@@ -2235,6 +2316,30 @@ pub fn publish_new(
                     "warn",
                     json!({"message": format!("could not add it to the playlist: {exc}")}),
                 );
+            }
+        }
+        if let (None, Some(playlist)) = (base, ctx.playlist.clone()) {
+            ctx.progress("Adding it to the playlist");
+            match append_to_playlist(ctx, transport, &playlist, &new_uuid, &name) {
+                Ok(entry) => {
+                    let shown = get_str(&entry, "playlist");
+                    ctx.event(
+                        "playlist",
+                        "info",
+                        json!({"message": format!("added to playlist {shown}"), "playlists": [shown]}),
+                    );
+                    steps.push(format!("added to playlist {shown}"));
+                    playlist_items.push(entry);
+                }
+                Err(exc) => {
+                    // the file is in place and listed; a playlist problem should not undo that
+                    steps.push(format!("could not add it to the playlist: {exc}"));
+                    ctx.event(
+                        "playlist",
+                        "warn",
+                        json!({"message": format!("could not add it to the playlist: {exc}")}),
+                    );
+                }
             }
         }
     } else {
@@ -2834,7 +2939,7 @@ pub fn publish_swap(
             "No template is configured; run versevision template setup",
         ));
     };
-    if plan.result.slide_plan.slides.is_empty() {
+    if plan.result.slide_plan.slides.is_empty() && ctx.graphics.is_none() {
         return Err(VvError::configuration("There are no slides to import"));
     }
     let (lib_name, name) = (base.library.clone(), base.name.clone());
@@ -2856,6 +2961,8 @@ pub fn publish_swap(
     let out_local = work.path().join(format!("{name}.pro"));
     ctx.progress("Building the new version");
     let mut writer = ctx.writer();
+    writer.graphics = stage_job_graphics(ctx, transport, work.path())?;
+    let graphic_count = writer.graphics.len();
     let now = ctx.now_micros().div_euclid(1_000_000);
     let written = derive_presentation_file(
         &mut writer,
@@ -2871,7 +2978,7 @@ pub fn publish_swap(
         now,
     )?
     .result;
-    let expected = plan.result.slide_plan.slides.len();
+    let expected = plan.result.slide_plan.slides.len() + graphic_count;
     let texts: Vec<String> = plan
         .result
         .slide_plan

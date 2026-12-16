@@ -663,6 +663,8 @@ pub fn inspect(bytes: &[u8]) -> Result<PresentationInfo> {
 pub struct PresentationWriter<U: UuidSource = RandomUuids> {
     pub policy: CompatibilityPolicy,
     pub uuids: U,
+    /// Pictures and videos to add as slides beside the planned verse and point slides (empty for a notes-only import).
+    pub graphics: Vec<crate::graphics::StagedGraphic>,
 }
 
 impl Default for PresentationWriter<RandomUuids> {
@@ -670,6 +672,7 @@ impl Default for PresentationWriter<RandomUuids> {
         PresentationWriter {
             policy: CompatibilityPolicy::default(),
             uuids: RandomUuids,
+            graphics: Vec::new(),
         }
     }
 }
@@ -679,6 +682,7 @@ impl<U: UuidSource> PresentationWriter<U> {
         PresentationWriter {
             policy: CompatibilityPolicy::default(),
             uuids,
+            graphics: Vec::new(),
         }
     }
 
@@ -800,7 +804,7 @@ impl<U: UuidSource> PresentationWriter<U> {
         name: &str,
         now: i64,
     ) -> Result<Written> {
-        if plan.slides.is_empty() {
+        if plan.slides.is_empty() && self.graphics.is_empty() {
             return Err(PpError::value("slide plan is empty"));
         }
         let template = read_presentation(template_bytes)?;
@@ -813,7 +817,7 @@ impl<U: UuidSource> PresentationWriter<U> {
         shell.clear_list("arrangements");
         shell.clear("selected_arrangement");
         stamp_now(&mut shell, now);
-        let created = render_plan(
+        let mut created = render_plan(
             &mut shell,
             plan,
             definition,
@@ -821,6 +825,7 @@ impl<U: UuidSource> PresentationWriter<U> {
             looks,
             &mut self.uuids,
         )?;
+        created.extend(self.add_graphics(&mut shell, plan, 0)?);
         let bytes = shell.encode();
         let reparsed = read_presentation(&bytes)?;
         if reparsed.len("cues") != created.len() || reparsed.str("name") != name {
@@ -830,13 +835,39 @@ impl<U: UuidSource> PresentationWriter<U> {
             cue_count_before: 0,
             cue_count_after: created.len(),
             group_count_before: 0,
-            group_count_after: passage_count(plan),
+            group_count_after: passage_count(plan) + self.graphics.len(),
             output_sha256: sha256_hex(&bytes),
             original_sha256: String::new(),
             removed_cue_count: 0,
             cue_uuids: created,
         };
         Ok(Written { bytes, result })
+    }
+
+    /// Add the graphics' slides after render_plan has added the planned ones (`first_group` is where the planned groups start).
+    fn add_graphics(
+        &mut self,
+        presentation: &mut Message,
+        plan: &SlidePlan,
+        first_group: usize,
+    ) -> Result<Vec<String>> {
+        if self.graphics.is_empty() {
+            return Ok(Vec::new());
+        }
+        // one group per verse or point, in the order render_plan met them
+        let mut passages: Vec<usize> = Vec::new();
+        for slide in &plan.slides {
+            if !passages.contains(&slide.source_passage_index) {
+                passages.push(slide.source_passage_index);
+            }
+        }
+        crate::graphics::insert_graphics(
+            presentation,
+            &self.graphics,
+            first_group,
+            &passages,
+            &mut self.uuids,
+        )
     }
 
     /// `create_template_file`: a small presentation holding ONLY the verse and sermon-point template slides of the source. The template slides
@@ -932,7 +963,7 @@ impl<U: UuidSource> PresentationWriter<U> {
         keep_uuid: bool,
         now: i64,
     ) -> Result<Written> {
-        if plan.slides.is_empty() {
+        if plan.slides.is_empty() && self.graphics.is_empty() {
             return Err(PpError::value("slide plan is empty"));
         }
         let source = read_presentation(source_bytes)?;
@@ -961,7 +992,7 @@ impl<U: UuidSource> PresentationWriter<U> {
         }
         copy.set_str("name", name);
         stamp_now(&mut copy, now);
-        let created = render_plan(
+        let mut created = render_plan(
             &mut copy,
             plan,
             definition,
@@ -969,6 +1000,7 @@ impl<U: UuidSource> PresentationWriter<U> {
             looks,
             &mut self.uuids,
         )?;
+        created.extend(self.add_graphics(&mut copy, plan, before_groups)?);
         let expected = before_cues + created.len();
         let bytes = copy.encode();
         let reparsed = read_presentation(&bytes)?;
@@ -989,7 +1021,7 @@ impl<U: UuidSource> PresentationWriter<U> {
             cue_count_before: source.len("cues"),
             cue_count_after: expected,
             group_count_before: source.len("cue_groups"),
-            group_count_after: before_groups + passage_count(plan),
+            group_count_after: before_groups + passage_count(plan) + self.graphics.len(),
             output_sha256: sha256_hex(&bytes),
             original_sha256: sha256_hex(source_bytes),
             removed_cue_count: removed_cues,

@@ -173,6 +173,29 @@ pub struct NotesImportResult {
     pub looks: Option<Value>,
 }
 
+impl NotesImportResult {
+    /// A result with nothing in it: what an import of pictures and videos alone plans (it has no notes to read).
+    pub fn empty() -> NotesImportResult {
+        NotesImportResult {
+            fetched: false,
+            verse_count: 0,
+            point_count: 0,
+            slide_plan: SlidePlan {
+                slides: Vec::new(),
+                attribution_slides: Vec::new(),
+                looks: None,
+            },
+            decisions: Vec::new(),
+            verse_duplicate_keys: Default::default(),
+            notices: Vec::new(),
+            skipped: Vec::new(),
+            review: Vec::new(),
+            failed: Vec::new(),
+            looks: None,
+        }
+    }
+}
+
 /// The numbers at the top of the review page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewSummary {

@@ -525,6 +525,13 @@ pub fn run_undo(
         ("failed".to_string(), None::<String>, None::<Value>);
     match undo_import(ctx, import_id, config, transport, !no_close, true) {
         Ok(result) => {
+            for note in crate::graphics::ledger_release(
+                &crate::graphics::ledger_path(&ctx.dirs.history_path()),
+                transport,
+                import_id,
+            ) {
+                ctx.event("graphics_cleanup", "info", json!({"message": note}));
+            }
             st_outcome = "ok".into();
             st_applied = Some(result.to_value());
             outcome.exit_code = 0;
@@ -566,6 +573,10 @@ pub struct ReviewedImport<'a> {
     pub report: &'a Value,
     /// The run that planned it, when it can be carried on (`RunLog::reopen`).
     pub run_id: Option<&'a str>,
+    /// Pictures and videos to add as slides (with the notes' slides, or alone).
+    pub graphics: Option<&'a crate::graphics::GraphicsJob>,
+    /// For a new presentation: the playlist it is added to.
+    pub playlist: Option<&'a str>,
 }
 
 /// `start_apply` after the review: apply the choices (switched-off decisions, left-out lines to add, automatic fixes not approved),
@@ -598,7 +609,7 @@ pub fn apply_reviewed(
     // the plan is first made without a run, so nothing is traced
     let mut sink = versevision_core::notes::trace::NoTrace;
     let slide_plan = apply_review_choices(&review.plan.result, choices, &mut sink);
-    if slide_plan.slides.is_empty() {
+    if slide_plan.slides.is_empty() && review.graphics.is_none() {
         outcome.error = Some(VvError::general(
             "Every slide was switched off; nothing to import",
         ));
@@ -633,6 +644,9 @@ pub fn apply_reviewed(
     );
     let (mut st_outcome, mut st_error, mut st_applied) =
         ("failed".to_string(), None::<String>, None::<Value>);
+    ctx.graphics = review.graphics.cloned();
+    ctx.playlist = review.playlist.map(str::to_string);
+    ctx.staged.clear();
     let result = (|| -> VvResult<ApplyResult> {
         if !choices.skip.is_empty() {
             ctx.event("progress", "info", json!({"message": format!("{} decision(s) switched off in the review", choices.skip.len())}));
@@ -696,12 +710,31 @@ pub fn apply_reviewed(
     })();
     match result {
         Ok(applied) => {
+            if !ctx.staged.is_empty() {
+                crate::graphics::ledger_record(
+                    &crate::graphics::ledger_path(&ctx.dirs.history_path()),
+                    &applied.import_id,
+                    &ctx.staged,
+                );
+            }
             st_outcome = "ok".into();
             st_applied = Some(applied.to_value());
             outcome.exit_code = 0;
             outcome.applied = Some(applied);
         }
         Err(exc) => {
+            // an import that failed leaves nothing behind: take the copies it made out of the media folder again
+            let made: Vec<(String, String)> = ctx
+                .staged
+                .iter()
+                .filter(|s| s.created)
+                .map(|s| (s.absolute_path.clone(), s.graphic.sha256.clone()))
+                .collect();
+            if !made.is_empty() && !exc.message.contains("was left in place") {
+                for note in crate::graphics::remove_staged(transport, &made, &Default::default()) {
+                    ctx.event("graphics_cleanup", "info", json!({"message": note}));
+                }
+            }
             st_error = Some(exc.message.clone());
             if let Some(run) = ctx.run.as_mut() {
                 run.failed(&exc);
@@ -710,6 +743,9 @@ pub fn apply_reviewed(
             outcome.error = Some(exc);
         }
     }
+    ctx.graphics = None;
+    ctx.playlist = None;
+    ctx.staged.clear();
     if let Some(run) = ctx.run.as_mut() {
         run.finish(
             &st_outcome,

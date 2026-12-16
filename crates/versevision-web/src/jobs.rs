@@ -10,15 +10,16 @@ use tokio::runtime::Handle;
 use versevision_core::config::AppConfig;
 use versevision_core::notes::title::{document_title, safe_presentation_name};
 use versevision_core::notes::trace::NoTrace;
-use versevision_core::plan::ReviewChoices;
+use versevision_core::plan::{DecisionKind, NotesImportResult, ReviewChoices};
 use versevision_core::workflow::apply_review_choices;
 use versevision_pp::errors::{Kind, VvError, VvResult};
-use versevision_pp::pipeline::{plan_for_transport, Ctx};
+use versevision_pp::graphics::{suggest_anchors, Anchor, Graphic, GraphicsJob};
+use versevision_pp::pipeline::{plan_for_transport, target_from_api, Ctx, Planned};
 use versevision_pp::run::{apply_reviewed, report_value, run_undo, ReviewedImport};
 use versevision_pp::runlog::RunLog;
 use versevision_pp::themes::split_look_key;
 
-use crate::state::{Inner, Job, JobKind, Reviewed, SharedJob, WebState};
+use crate::state::{GraphicsDrop, Inner, Job, JobKind, Reviewed, SharedJob, WebState};
 
 /// A planning request as the page makes it (query string and body of `POST /api/plan`).
 #[derive(Clone, Default)]
@@ -33,6 +34,12 @@ pub struct PlanRequest {
     pub profile: Option<String>,
     pub verse_look: Option<String>,
     pub point_look: Option<String>,
+    /// The playlist a new presentation is added to.
+    pub playlist: Option<String>,
+    /// Pictures and videos that came with the notes (or instead of them: see `graphics_only`).
+    pub graphics: Option<Arc<GraphicsDrop>>,
+    /// No notes were dropped, only pictures and videos.
+    pub graphics_only: bool,
     /// The text of a recheck: the document with the lines the person corrected.
     pub text_override: Option<String>,
     /// `(run id of the review it follows, the corrected lines)`
@@ -168,6 +175,7 @@ pub fn start_plan(state: &WebState, request: PlanRequest) -> SharedJob {
     job.mode = request.mode.clone();
     job.title_override = request.title.clone();
     job.library = request.library.clone();
+    job.playlist = request.playlist.clone();
     job.version = request.version.clone();
     job.target_arg = request.target.clone();
     job.profile = request.profile.clone();
@@ -183,12 +191,58 @@ pub fn start_plan(state: &WebState, request: PlanRequest) -> SharedJob {
     shared
 }
 
+/// Re-encode the movies that could not simply be re-wrapped (a converter can take minutes), then put every graphic in show order.
+fn encode_pending(job: &SharedJob, request: &PlanRequest) -> VvResult<PlanRequest> {
+    let mut drop = request.graphics.as_deref().cloned().unwrap_or_default();
+    let total = drop.pending.len();
+    for (n, movie) in std::mem::take(&mut drop.pending).into_iter().enumerate() {
+        let name = movie.path.rsplit('/').next().unwrap_or(&movie.path);
+        set_message(
+            job,
+            &format!(
+                "Converting {name} to MP4 ({} of {total}); this can take a few minutes",
+                n + 1
+            ),
+        );
+        match Graphic::read_encoded(drop.items.len(), &movie.path, &movie.bytes, &movie.why) {
+            Ok(graphic) => drop.items.push(graphic),
+            Err(why) => drop.skipped.push((movie.path.clone(), why)),
+        }
+    }
+    drop.items
+        .sort_by(|a, b| versevision_docs::intake::natural_cmp(&a.path, &b.path));
+    for (id, graphic) in drop.items.iter_mut().enumerate() {
+        graphic.id = id;
+    }
+    if request.graphics_only && drop.items.is_empty() {
+        let mut message = "Nothing in that drop can be imported.".to_string();
+        for (name, why) in drop.skipped.iter().take(6) {
+            message.push_str(&format!(" {name}: {why}."));
+        }
+        return Err(VvError::new(Kind::Document, message));
+    }
+    let mut next = request.clone();
+    next.graphics = Some(Arc::new(drop));
+    Ok(next)
+}
+
 fn plan_job(
     inner: &Arc<Inner>,
     handle: &Handle,
     job: &SharedJob,
     request: &PlanRequest,
 ) -> VvResult<()> {
+    let converted;
+    let request = if request
+        .graphics
+        .as_ref()
+        .is_some_and(|g| !g.pending.is_empty())
+    {
+        converted = encode_pending(job, request)?;
+        &converted
+    } else {
+        request
+    };
     let config = inner
         .config
         .lock()
@@ -204,7 +258,16 @@ fn plan_job(
     meta.insert("mode".into(), json!(request.mode));
     meta.insert("title".into(), json!(request.title));
     meta.insert("library".into(), json!(request.library));
+    meta.insert("playlist".into(), json!(request.playlist));
     meta.insert("target".into(), json!(request.target));
+    meta.insert(
+        "graphics".into(),
+        json!(request
+            .graphics
+            .as_ref()
+            .map(|g| g.items.len())
+            .unwrap_or(0)),
+    );
     meta.insert(
         "node".into(),
         json!(config
@@ -283,7 +346,16 @@ fn plan_inner(
 ) -> VvResult<Value> {
     let name = &request.name;
     let suffix = versevision_docs::suffix_of(name);
+    let graphics_only = request.graphics_only && request.text_override.is_none();
     let text = match &request.text_override {
+        _ if graphics_only => {
+            ctx.event(
+                "graphics_read",
+                "info",
+                json!({"message": format!("{} picture(s) and video(s), no notes", request.graphics.as_ref().map(|g| g.items.len()).unwrap_or(0))}),
+            );
+            String::new()
+        }
         Some(text) => {
             ctx.event(
                 "document_read",
@@ -324,7 +396,7 @@ fn plan_inner(
             text
         }
     };
-    if let Some(run) = ctx.run.as_mut() {
+    if let Some(run) = ctx.run.as_mut().filter(|_| !graphics_only) {
         run.save_source(&text, name);
     }
     job.lock()
@@ -339,7 +411,14 @@ fn plan_inner(
             "No template is set up yet. Run: versevision template setup",
         ));
     }
-    set_message(job, "Finding verses and fetching Scripture");
+    set_message(
+        job,
+        if graphics_only {
+            "Checking ProPresenter"
+        } else {
+            "Finding verses and fetching Scripture"
+        },
+    );
     let transport = (inner.transport)(config);
     let adjusted = match request.profile.as_deref().filter(|p| !p.is_empty()) {
         Some(profile) => config
@@ -353,7 +432,6 @@ fn plan_inner(
         request.point_look.as_deref(),
     )?;
     set_message(job, "Checking ProPresenter");
-    let bible = (inner.bible)(&adjusted);
     let target_arg = request.target.as_deref().filter(|t| !t.is_empty());
     if request.mode != "new" && target_arg.is_none() {
         return Err(VvError::new(
@@ -361,24 +439,49 @@ fn plan_inner(
             "Choose which presentation to change",
         ));
     }
-    let (plan, target) = handle.block_on(plan_for_transport(
-        ctx,
-        &text,
-        &adjusted,
-        transport.as_ref(),
-        request.version.as_deref(),
-        if request.mode != "new" {
-            target_arg
-        } else {
-            None
-        },
-        None,
-        None,
-        false,
-        Some(&bible),
-    ))?;
+    let (plan, target) = if graphics_only {
+        // nothing to read or look up: the pictures and videos are the whole import
+        let target = match target_arg.filter(|_| request.mode != "new") {
+            Some(uuid) => Some(target_from_api(
+                ctx,
+                transport.as_ref(),
+                Some(uuid),
+                None,
+                None,
+            )?),
+            None => None,
+        };
+        (
+            Planned {
+                result: NotesImportResult::empty(),
+                looks: None,
+            },
+            target,
+        )
+    } else {
+        let bible = (inner.bible)(&adjusted);
+        handle.block_on(plan_for_transport(
+            ctx,
+            &text,
+            &adjusted,
+            transport.as_ref(),
+            request.version.as_deref(),
+            if request.mode != "new" {
+                target_arg
+            } else {
+                None
+            },
+            None,
+            None,
+            false,
+            Some(&bible),
+        ))?
+    };
     let title = match request.title.as_deref().filter(|t| !t.is_empty()) {
         Some(title) => safe_presentation_name(title, "Sermon Notes"),
+        None if graphics_only => {
+            safe_presentation_name(&graphics_title(request.graphics.as_deref()), "Graphics")
+        }
         None => document_title(&text, name)
             .map_err(|e| VvError::new(Kind::Other("ValueError"), e.to_string()))?,
     };
@@ -408,6 +511,13 @@ fn plan_inner(
     };
     report["node"] = json!(transport.description());
     report["replaces"] = Value::Null;
+    report["playlist"] = json!(request.playlist.clone().filter(|p| !p.is_empty()));
+    let mut suggested = Vec::new();
+    if let Some(drop) = request.graphics.as_deref() {
+        let (section, anchors) = graphics_report(&plan.result, drop, graphics_only);
+        report["graphics"] = section;
+        suggested = anchors;
+    }
     if let Some(run) = ctx.run.as_ref() {
         report["run_id"] = json!(run.id);
         run.save_report(&report);
@@ -420,8 +530,112 @@ fn plan_inner(
         text,
         plan: Arc::new(plan),
         target: target.map(Arc::new),
+        graphics: request.graphics.clone(),
+        suggested,
     });
     Ok(report)
+}
+
+/// The name of a presentation made only of pictures and videos: the folder they share (a zip counts as a folder), else the one file's
+/// name, else "Graphics".
+fn graphics_title(drop: Option<&GraphicsDrop>) -> String {
+    let Some(drop) = drop.filter(|d| !d.items.is_empty()) else {
+        return "Graphics".into();
+    };
+    let folders: Vec<Vec<&str>> = drop
+        .items
+        .iter()
+        .map(|g| {
+            let mut parts: Vec<&str> = g.path.split('/').collect();
+            parts.pop();
+            parts
+        })
+        .collect();
+    let mut common: Vec<&str> = folders[0].clone();
+    for folder in &folders[1..] {
+        let shared = common
+            .iter()
+            .zip(folder.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        common.truncate(shared);
+    }
+    if let Some(last) = common.last() {
+        return (*last).to_string();
+    }
+    if drop.items.len() == 1 {
+        let name = &drop.items[0].name;
+        return name
+            .rsplit_once('.')
+            .map(|(stem, _)| stem.to_string())
+            .unwrap_or_else(|| name.clone());
+    }
+    "Graphics".into()
+}
+
+/// The `graphics` section of the review, and where each picture or video is suggested to go (`graphics_only`: in the order dropped).
+fn graphics_report(
+    result: &NotesImportResult,
+    drop: &GraphicsDrop,
+    graphics_only: bool,
+) -> (Value, Vec<(usize, Anchor)>) {
+    let suggestions = if graphics_only {
+        Vec::new()
+    } else {
+        suggest_anchors(result, &drop.items)
+    };
+    let mut anchors = Vec::new();
+    let items: Vec<Value> = drop
+        .items
+        .iter()
+        .map(|g| {
+            let suggestion = suggestions.iter().find(|s| s.graphic == g.id);
+            let anchor = suggestion.map(|s| s.anchor).unwrap_or(Anchor::End);
+            anchors.push((g.id, anchor));
+            json!({
+                "id": g.id,
+                "name": g.name,
+                "path": g.path,
+                "kind": g.kind,
+                "width": g.width,
+                "height": g.height,
+                "bytes": g.bytes.len(),
+                "anchor": serde_json::to_value(anchor).unwrap_or(Value::Null),
+                "reason": suggestion.map(|s| s.reason.clone()).unwrap_or_default(),
+                "matched": suggestion.is_some_and(|s| s.matched),
+                "seconds": g.video.as_ref().map(|v| v.duration),
+                "note": g.note,
+            })
+        })
+        .collect();
+    let places: Vec<Value> = result
+        .decisions
+        .iter()
+        .filter(|d| {
+            d.slide_count > 0 && matches!(d.kind, DecisionKind::Verse | DecisionKind::Point)
+        })
+        .filter_map(|d| {
+            let last = result
+                .slide_plan
+                .slides
+                .get(d.first_slide + d.slide_count - 1)?;
+            Some(json!({
+                "id": d.id,
+                "passage": last.source_passage_index,
+                "kind": d.kind,
+                "label": if d.title.is_empty() { &d.text } else { &d.title },
+            }))
+        })
+        .collect();
+    let skipped: Vec<Value> = drop
+        .skipped
+        .iter()
+        .map(|(name, why)| json!({"name": name, "reason": why}))
+        .collect();
+    (
+        json!({"items": items, "places": places, "skipped": skipped, "with_notes": !graphics_only}),
+        anchors,
+    )
 }
 
 /// `start_replan`: fix lines in the review (type a corrected line) and check the whole document again. The file itself is never changed.
@@ -462,6 +676,9 @@ pub fn start_replan(
                 profile: s.profile.clone(),
                 verse_look: s.verse_look.clone(),
                 point_look: s.point_look.clone(),
+                playlist: s.playlist.clone(),
+                graphics: reviewed.graphics.clone(),
+                graphics_only: false,
                 text_override: None,
                 replan_of: Some((s.run_id.clone(), Vec::new())),
             },
@@ -511,6 +728,8 @@ struct Snapshot {
     target: Option<Arc<versevision_pp::pipeline::Target>>,
     report: Value,
     run_id: String,
+    graphics: Option<GraphicsJob>,
+    playlist: Option<String>,
 }
 
 fn apply_job(
@@ -537,6 +756,8 @@ fn apply_job(
         target: s.target.as_deref(),
         report: &s.report,
         run_id: Some(s.run_id.as_str()).filter(|id| !id.is_empty()),
+        graphics: s.graphics.as_ref(),
+        playlist: s.playlist.as_deref().filter(|p| !p.is_empty()),
     };
     let outcome = apply_reviewed(
         &mut ctx,
@@ -565,6 +786,7 @@ pub fn start_apply(
     plan_job_id: &str,
     accept_flags: bool,
     choices: ReviewChoices,
+    placements: Option<Vec<(usize, Anchor)>>,
 ) -> Result<SharedJob, String> {
     let inner = state.inner.clone();
     let gone = || "That review is no longer available; drop the file again".to_string();
@@ -588,7 +810,28 @@ pub fn start_apply(
         if s.mode != "new" && reviewed.target.is_none() {
             return Err(gone());
         }
+        let graphics = match (&reviewed.graphics, placements) {
+            (Some(drop), placements) => {
+                let wanted = placements.unwrap_or_else(|| reviewed.suggested.clone());
+                let mut items = Vec::new();
+                let mut seen = BTreeSet::new();
+                for (id, anchor) in wanted {
+                    if !seen.insert(id) {
+                        continue; // one graphic is one slide, however often it is listed
+                    }
+                    let graphic =
+                        drop.items.iter().find(|g| g.id == id).ok_or_else(|| {
+                            format!("There is no graphic number {id} in that review")
+                        })?;
+                    items.push((graphic.clone(), anchor));
+                }
+                (!items.is_empty()).then_some(GraphicsJob { items })
+            }
+            (None, _) => None,
+        };
         Snapshot {
+            graphics,
+            playlist: s.playlist.clone(),
             text: reviewed.text.clone(),
             name: s.name.clone(),
             mode: s.mode.clone(),
@@ -608,7 +851,7 @@ pub fn start_apply(
         return Err("Some lines are flagged; confirm you want to import the rest".into());
     }
     let remaining = apply_review_choices(&snapshot.plan.result, &choices, &mut NoTrace);
-    if remaining.slides.is_empty() {
+    if remaining.slides.is_empty() && snapshot.graphics.is_none() {
         return Err("Every slide was switched off; nothing to import".into());
     }
     take_busy(&inner)?;

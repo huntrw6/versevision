@@ -15,7 +15,9 @@ use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Map, Value};
 use versevision_core::plan::ReviewChoices;
+use versevision_docs::intake::{self, UploadKind};
 use versevision_pp::errors::VvError;
+use versevision_pp::graphics::{Anchor, Graphic, GraphicKind};
 use versevision_pp::pipeline::{list_playlist_presentations, list_presentations};
 use versevision_pp::runlog;
 use versevision_pp::themes::{picker_rows, read_theme_tree};
@@ -49,6 +51,9 @@ pub fn build(state: WebState) -> Router {
         .route("/api/autostart", get(autostart_get).post(autostart_post))
         .route("/api/history", get(history))
         .route("/api/plan", post(plan))
+        .route("/api/batch", post(batch_new))
+        .route("/api/batch/{id}/file", post(batch_file))
+        .route("/api/graphic/{job}/{id}", get(graphic_file))
         .route("/api/apply", post(apply))
         .route("/api/replan", post(replan))
         .route("/api/undo", post(undo))
@@ -557,18 +562,26 @@ async fn history(State(state): State<WebState>) -> Response {
 
 /// `_body()`: the request's body, refused over the upload limit.
 async fn read_body(request: Request) -> Result<(HeaderMap, Option<String>, Bytes), Response> {
+    read_body_limited(request, MAX_UPLOAD, "25 MB").await
+}
+
+async fn read_body_limited(
+    request: Request,
+    limit: usize,
+    shown: &'static str,
+) -> Result<(HeaderMap, Option<String>, Bytes), Response> {
     let (parts, body) = request.into_parts();
-    let too_large = || bad("That file is too large (limit 25 MB)");
+    let too_large = move || bad(format!("That file is too large (limit {shown})"));
     let declared = parts
         .headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    if declared > MAX_UPLOAD {
+    if declared > limit {
         return Err(too_large());
     }
-    let bytes = axum::body::to_bytes(body, MAX_UPLOAD)
+    let bytes = axum::body::to_bytes(body, limit)
         .await
         .map_err(|_| too_large())?;
     Ok((parts.headers, parts.uri.query().map(str::to_string), bytes))
@@ -600,6 +613,13 @@ fn file_name(raw: &str) -> String {
 }
 
 async fn plan(State(state): State<WebState>, request: Request) -> Response {
+    if let Some(batch) = query_pairs(request.uri().query())
+        .into_iter()
+        .find(|(k, v)| k == "batch" && !v.is_empty())
+        .map(|(_, v)| v)
+    {
+        return plan_batch(state, request, batch).await;
+    }
     let (headers, query, bytes) = match read_body(request).await {
         Ok(parts) => parts,
         Err(response) => return response,
@@ -637,6 +657,9 @@ async fn plan(State(state): State<WebState>, request: Request) -> Response {
             .unwrap_or_else(|| "new".into()),
         title: first("title"),
         library: first("library"),
+        playlist: first("playlist"),
+        graphics: None,
+        graphics_only: false,
         profile: first("profile"),
         verse_look: first("verse_look"),
         point_look: first("point_look"),
@@ -650,6 +673,287 @@ async fn plan(State(state): State<WebState>, request: Request) -> Response {
         .id
         .clone();
     accepted(&id)
+}
+
+// ------------------------------------------------------------------------------------------------------------ several files at once
+
+const BATCH_KEEP: Duration = Duration::from_secs(30 * 60);
+
+/// Start a drop: the page sends the files one by one into it, then asks for the plan.
+async fn batch_new(State(state): State<WebState>) -> Response {
+    let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+    let mut control = state
+        .inner
+        .control
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    control
+        .batches
+        .retain(|_, batch| batch.started.elapsed() < BATCH_KEEP);
+    while control.batches.len() >= 2 {
+        control.batches.shift_remove_index(0);
+    }
+    control.batches.insert(
+        id.clone(),
+        crate::state::Batch {
+            uploads: Vec::new(),
+            bytes: 0,
+            started: Instant::now(),
+        },
+    );
+    ok(json!({"batch": id}))
+}
+
+/// `X-File-Path` is the file's name with its folders, percent-encoded (a browser cannot put every character in a header).
+fn dropped_path(headers: &HeaderMap) -> String {
+    let encoded = headers
+        .get("x-file-path")
+        .and_then(|v| v.to_str().ok())
+        .map(decode)
+        .or_else(|| {
+            headers
+                .get("x-file-name")
+                .map(|v| v.as_bytes().iter().map(|&b| b as char).collect::<String>())
+        })
+        .unwrap_or_default();
+    encoded
+}
+
+async fn batch_file(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (headers, _, bytes) =
+        match read_body_limited(request, intake::MAX_GRAPHIC_BYTES, "512 MB").await {
+            Ok(parts) => parts,
+            Err(response) => return response,
+        };
+    let path = dropped_path(&headers);
+    if path.is_empty() {
+        return bad("Bad request: the file has no name");
+    }
+    let mut control = state
+        .inner
+        .control
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(batch) = control.batches.get_mut(&id) else {
+        return bad("That drop is no longer available; drop the files again");
+    };
+    if batch.bytes + bytes.len() > intake::MAX_BATCH_BYTES
+        || batch.uploads.len() >= intake::MAX_FILES
+    {
+        return bad("That is more than one drop can hold (400 files or 1 GB); drop the rest again afterwards");
+    }
+    batch.bytes += bytes.len();
+    batch.uploads.push(intake::Upload {
+        path,
+        bytes: bytes.to_vec(),
+    });
+    ok(json!({"ok": true, "files": batch.uploads.len()}))
+}
+
+/// The plan of a drop: sort the files, take the notes and read the pictures and videos, then plan like a single file.
+async fn plan_batch(state: WebState, request: Request, id: String) -> Response {
+    let query = request.uri().query().map(str::to_string);
+    let pairs = query_pairs(query.as_deref());
+    let first = |key: &str| -> Option<String> {
+        pairs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.is_empty())
+    };
+    let uploads = {
+        let mut control = state
+            .inner
+            .control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match control.batches.shift_remove(&id) {
+            Some(batch) => batch.uploads,
+            None => return bad("That drop is no longer available; drop the files again"),
+        }
+    };
+    let sorted = match blocking(move || sort_drop(uploads)).await {
+        Ok(sorted) => sorted,
+        Err(response) => return response,
+    };
+    let (document, drop) = match sorted {
+        Ok(parts) => parts,
+        Err(message) => return bad(message),
+    };
+    let graphics_only = document.is_none();
+    let (name, data) = match document {
+        Some(upload) => (file_name(&upload.path), upload.bytes),
+        None => (
+            match (drop.items.as_slice(), drop.pending.as_slice()) {
+                ([only], []) => only.name.clone(),
+                ([], [only]) => file_name(&only.path),
+                (items, pending) => format!("{} graphics", items.len() + pending.len()),
+            },
+            Vec::new(),
+        ),
+    };
+    let request = PlanRequest {
+        name,
+        data,
+        version: first("version"),
+        target: first("target"),
+        mode: pairs
+            .iter()
+            .find(|(k, _)| k == "mode")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "new".into()),
+        title: first("title"),
+        library: first("library"),
+        playlist: first("playlist"),
+        graphics: (!drop.items.is_empty() || !drop.pending.is_empty() || !drop.skipped.is_empty())
+            .then(|| Arc::new(drop)),
+        graphics_only,
+        profile: first("profile"),
+        verse_look: first("verse_look"),
+        point_look: first("point_look"),
+        text_override: None,
+        replan_of: None,
+    };
+    let job = jobs::start_plan(&state, request);
+    let id = job
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .id
+        .clone();
+    accepted(&id)
+}
+
+/// Sort what was dropped into the one notes file and the pictures and videos; everything else is listed with the reason it was left out.
+fn sort_drop(
+    uploads: Vec<intake::Upload>,
+) -> Result<(Option<intake::Upload>, crate::state::GraphicsDrop), String> {
+    let sorted = intake::sort_uploads(uploads);
+    let mut skipped: Vec<(String, String)> = sorted
+        .skipped
+        .iter()
+        .map(|s| (s.name.clone(), s.reason.clone()))
+        .collect();
+    let mut documents = sorted.documents;
+    documents.sort_by(|a, b| intake::natural_cmp(&a.path, &b.path));
+    let mut documents = documents.into_iter();
+    let document = documents.next();
+    for extra in documents {
+        let used = document
+            .as_ref()
+            .map(|d| d.path.clone())
+            .unwrap_or_default();
+        skipped.push((
+            extra.path,
+            format!("Only one notes file is imported at a time, so {used} was used; drop this one by itself afterwards"),
+        ));
+    }
+    let mut files: Vec<(String, GraphicKind, Vec<u8>)> = sorted
+        .images
+        .into_iter()
+        .map(|u| (u.path, GraphicKind::Image, u.bytes))
+        .chain(
+            sorted
+                .videos
+                .into_iter()
+                .map(|u| (u.path, GraphicKind::Video, u.bytes)),
+        )
+        .collect();
+    files.sort_by(|a, b| intake::natural_cmp(&a.0, &b.0));
+    let mut items = Vec::new();
+    let mut pending = Vec::new();
+    for (path, kind, bytes) in files {
+        debug_assert!(matches!(
+            intake::kind_of(&path),
+            UploadKind::Image | UploadKind::Video
+        ));
+        match Graphic::read_quick(items.len(), &path, kind, bytes) {
+            Ok(graphic) => items.push(graphic),
+            Err(versevision_pp::graphics::ReadError::Failed(why)) => skipped.push((path, why)),
+            Err(versevision_pp::graphics::ReadError::NeedsEncoding { why, bytes }) => {
+                pending.push(crate::state::PendingMovie {
+                    path,
+                    bytes: Arc::new(bytes),
+                    why,
+                })
+            }
+        }
+    }
+    if document.is_none() && items.is_empty() && pending.is_empty() {
+        let mut message = "Nothing in that drop can be imported. Drop sermon notes (PDF, Word, text, Markdown or HTML) or pictures and videos (PNG, JPEG, GIF, BMP, TIFF, MP4, MOV).".to_string();
+        for (name, why) in skipped.iter().take(6) {
+            message.push_str(&format!(" {name}: {why}."));
+        }
+        return Err(message);
+    }
+    Ok((
+        document,
+        crate::state::GraphicsDrop {
+            items,
+            pending,
+            skipped,
+        },
+    ))
+}
+
+/// The picture of a graphic in a review, so the person sees what is being placed.
+async fn graphic_file(
+    State(state): State<WebState>,
+    Path((job, id)): Path<(String, usize)>,
+) -> Response {
+    let found = {
+        let control = state
+            .inner
+            .control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        control.jobs.get(&job).cloned()
+    };
+    let Some(found) = found else {
+        return not_found().await;
+    };
+    let bytes = {
+        let j = found
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        j.reviewed
+            .as_ref()
+            .and_then(|r| r.graphics.clone())
+            .and_then(|d| {
+                d.items
+                    .iter()
+                    .find(|g| g.id == id && g.kind == GraphicKind::Image)
+                    .map(|g| (g.name.clone(), g.bytes.clone()))
+            })
+    };
+    let Some((name, bytes)) = bytes else {
+        return not_found().await;
+    };
+    let lower = name.to_lowercase();
+    let content_type = if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else {
+        return not_found().await; // a TIFF is not shown by browsers
+    };
+    let mut response = Response::new(Body::from(bytes.as_ref().clone()));
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    // what was dropped is shown back as a picture and never as anything else
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 async fn apply(State(state): State<WebState>, request: Request) -> Response {
@@ -673,7 +977,17 @@ async fn apply(State(state): State<WebState>, request: Request) -> Response {
         Err(message) => return bad(message),
     };
     let accept = body.get("accept_flags").is_some_and(truthy);
-    match jobs::start_apply(&state, text_field(&body, "job"), accept, choices) {
+    let placements = match placements_of(&body) {
+        Ok(placements) => placements,
+        Err(message) => return bad(message),
+    };
+    match jobs::start_apply(
+        &state,
+        text_field(&body, "job"),
+        accept,
+        choices,
+        placements,
+    ) {
         Ok(job) => {
             let id = job
                 .lock()
@@ -684,6 +998,40 @@ async fn apply(State(state): State<WebState>, request: Request) -> Response {
         }
         Err(message) => bad(message),
     }
+}
+
+/// `graphics: [{id, at: "start" | "after" | "end", passage}]` of the apply request: where each picture or video the person kept goes.
+fn placements_of(body: &Value) -> Result<Option<Vec<(usize, Anchor)>>, String> {
+    let Some(list) = body.get("graphics").filter(|g| !g.is_null()) else {
+        return Ok(None);
+    };
+    let Some(list) = list.as_array() else {
+        return Err("Bad request: graphics must be a list".into());
+    };
+    let mut out = Vec::new();
+    for item in list {
+        let id = item
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or("Bad request: a graphic needs its number")? as usize;
+        let anchor = match item.get("at").and_then(Value::as_str) {
+            Some("start") => Anchor::Start,
+            Some("end") | None => Anchor::End,
+            Some("after") => Anchor::After(
+                item.get("passage")
+                    .and_then(Value::as_u64)
+                    .ok_or("Bad request: \"after\" needs the verse or point it follows")?
+                    as usize,
+            ),
+            Some(_) => {
+                return Err(
+                    "Bad request: a graphic goes at the start, after a slide or at the end".into(),
+                )
+            }
+        };
+        out.push((id, anchor));
+    }
+    Ok(Some(out))
 }
 
 fn truthy(value: &Value) -> bool {

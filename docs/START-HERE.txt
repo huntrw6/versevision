@@ -14,6 +14,10 @@ VerseVision: sermon notes to ProPresenter slides
 3. Drop your notes (PDF, Word, text, Markdown or HTML) on the page, check the review, and press Import.
    ProPresenter must be running with its Network API on (ProPresenter > Settings > Network).
 
+   Pictures and videos (PNG, JPEG, GIF, BMP, TIFF, MP4, MOV; a MOV is made into an MP4 first) can go in the same drop, as separate files, a folder or a zip. Each
+   becomes a slide, in the new presentation or at the end of the one you chose, or among the verses and points where you place it
+   in the review. Details: github.com/huntrw6/versevision, docs/graphics.md.
+
 macOS says the program "cannot be opened because the developer cannot be verified"?
    This build is not signed. In Terminal, once:   xattr -d com.apple.quarantine ./versevision
    Windows SmartScreen: More info > Run anyway.
