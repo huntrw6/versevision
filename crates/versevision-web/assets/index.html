@@ -906,6 +906,8 @@ $('go').onclick = async ()=>{
     const a = done.result;
     $('banner').replaceChildren(banner(a.verified?'good':'warn',
       (a.mode==='new' ? 'Created \u201c' : 'Updated \u201c')+a.presentation_name+'\u201d ('+a.cue_count_after+' slides).'+(a.steps.some(x=>x.startsWith('playlist now opens')) ? ' The playlist still opens it.' : '')));
+    if(a.steps.some(x=>x.startsWith('could not add it to the playlist'))) $('banner').append(banner('warn','It is in the library, but ProPresenter would not add it to the playlist yet: it has not opened the new file. Open \u201c'+a.presentation_name+'\u201d once in ProPresenter, then drag it into the playlist.'));
+    if(a.steps.some(x=>x.startsWith('added to playlist'))) $('banner').append(banner('info','Added to the playlist you selected.'));
     show('go', false); $('actionNote').textContent = 'Done. Undo is in History.' + (state.current && state.current.report.run_id ? '  Log: ' + state.current.report.run_id : '');
     loadPresentations(); loadHistory();
   }catch(e){
