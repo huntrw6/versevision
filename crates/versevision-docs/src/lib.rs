@@ -5,6 +5,7 @@
 pub mod docx;
 pub mod error;
 pub mod html;
+pub mod intake;
 pub mod pdf;
 pub mod text;
 

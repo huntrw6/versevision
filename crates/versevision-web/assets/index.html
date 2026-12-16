@@ -104,17 +104,38 @@
   #viewHistory{flex:1}
   #viewImport.hidden,#setup.hidden{display:none}
   .dropwrap{flex:1;display:flex;justify-content:center;align-items:center;padding:6px 0 24px}
-  #drop{width:min(520px,100%);min-height:280px;border:2px dashed #5a5a5a;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;cursor:pointer;background:#232323;transition:.12s;padding:30px}
-  #drop:hover,#drop.over{border-color:var(--blue);background:#1f2733}
-  #drop .big{width:64px;height:64px;border-radius:14px;background:#2f2f2f;display:grid;place-items:center;border:1px solid #444}
-  #drop .big svg{width:32px;height:32px;stroke:#cfcfcf;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-  #drop h2{margin:6px 0 0;font-size:20px;font-weight:500}
-  #drop p{margin:0;color:var(--dim)}
+  #drop,#veilBox{width:min(520px,100%);min-height:280px;border:2px dashed #5a5a5a;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;cursor:pointer;background:#232323;transition:.12s;padding:30px}
+  #drop:hover,#drop.over,#veilBox{border-color:var(--blue);background:#1f2733}
+  #drop.over.bad,#veilBox.bad{border-color:var(--amber);background:#3a2e16;cursor:not-allowed}
+  #drop.over.bad h2,#veilBox.bad h2{color:#ffc470}
+  #drop.over.bad p,#veilBox.bad p{color:#d8b27c}
+  #drop .big,#veilBox .big{width:64px;height:64px;border-radius:14px;background:#2f2f2f;display:grid;place-items:center;border:1px solid #444}
+  #drop .big svg,#veilBox .big svg{width:32px;height:32px;stroke:#cfcfcf;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  #drop h2,#veilBox h2{margin:6px 0 0;font-size:20px;font-weight:500}
+  #drop p,#veilBox p{margin:0;color:var(--dim)}
   .hint{font-size:12px;color:var(--dim)}
-  #dropveil{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:#1e1e1ecc;pointer-events:none}
+  #drop .hint2{display:flex;gap:8px;margin-top:4px}
+  #drop .hint2 button{background:none;border:1px solid #555;border-radius:6px;padding:5px 12px;color:var(--dim);cursor:pointer;font-size:12.5px}
+  #drop .hint2 button:hover{border-color:var(--blue);color:#fff}
+  .gx{margin:0 0 16px}
+  .gx .gl{display:flex;flex-direction:column;gap:6px;padding:10px 12px}
+  .gx .gr{display:grid;grid-template-columns:auto 92px minmax(0,1fr) minmax(210px,300px) auto;gap:12px;align-items:center;background:#262626;border:1px solid #1a1a1a;border-radius:8px;padding:8px 10px}
+  .gx .gr.off{opacity:.45}
+  .gx .gt{width:92px;height:52px;border-radius:5px;background:repeating-conic-gradient(#2c2c30 0 25%,#222226 0 50%) 0 0/12px 12px;object-fit:contain;display:grid;place-items:center;color:#9a9a9a;font-size:11px;overflow:hidden}
+  .gx .gn{min-width:0}
+  .gx .gn b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gx .gn span{display:block;color:var(--dim);font-size:12px}
+  .gx .why{color:var(--dim);font-size:12px;margin-top:2px}
+  .gx .why.guess{color:var(--amber)}
+  .gx .mv{display:flex;flex-direction:column;gap:2px}
+  .gx .mv button{background:#3a3a3a;border:1px solid #1a1a1a;border-radius:4px;width:24px;height:18px;line-height:14px;font-size:11px;color:#ccc;cursor:pointer;padding:0}
+  .gx .mv button:disabled{opacity:.3;cursor:default}
+  .gx select{width:100%;text-overflow:ellipsis}
+  .gx .left{padding:0 14px 12px;color:var(--amber);font-size:12.5px}
+  .gx .left div{margin:2px 0}
+  #dropveil{position:fixed;z-index:50;display:none;pointer-events:none}
   #dropveil.on{display:flex}
-  #dropveil div{border:3px dashed var(--blue);border-radius:16px;background:#1f2733;padding:34px 60px;font-size:20px;font-weight:500}
-  #dropveil.bad div{border-color:var(--amber);background:#3a2e16}
+  #veilBox{box-sizing:border-box;min-height:0;height:100%}
 
   .opts{display:grid;grid-template-columns:minmax(206px,1.3fr) minmax(120px,1fr) minmax(120px,1fr) minmax(120px,1fr) minmax(84px,.6fr);gap:12px;margin-bottom:22px;align-items:start}
   .opts .field{min-width:0}
@@ -164,7 +185,7 @@
   @keyframes keypulse{0%{box-shadow:0 0 0 0 #e8a33dcc}100%{box-shadow:0 0 0 14px #e8a33d00}}
   .help{font-size:12.5px;color:var(--dim);line-height:1.4;min-height:35px}
 
-  .summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}
+  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:0 0 14px}
   .stat{background:var(--panel);border:1px solid #111;border-radius:8px;padding:9px 16px}
   .stat b{display:block;font-size:24px;font-weight:600;line-height:1.1}
   .stat span{font-size:11.5px;color:#cfcfcf;text-transform:uppercase;letter-spacing:.05em}
@@ -241,7 +262,7 @@
 </head>
 <body>
 
-<div id="dropveil"><div id="veilText">Drop to import</div></div>
+<div id="dropveil"><div id="veilBox"><div class="big"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div><h2 id="veilTitle">Drop to import</h2><p id="veilSub"></p></div></div>
 
 <div id="toolbar">
   <div class="brand"><img class="logo" src="icon.svg" alt="">VerseVision</div>
@@ -306,12 +327,14 @@
             </div>
           </div>
           <div class="dropwrap">
-          <div id="drop" tabindex="0" role="button" aria-label="Drop a sermon notes file here or press Enter to choose one">
+          <div id="drop" tabindex="0" role="button" aria-label="Drop sermon notes, pictures, videos, a folder or a zip file here, or press Enter to choose files">
             <div class="big"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div>
             <h2>Drop your notes here</h2>
-            <p>PDF, Word, text or Markdown</p>
-            <span class="hint" id="dropHint">or click to pick a file</span>
-            <input id="file" type="file" accept=".pdf,.docx,.txt,.md,.html,.htm" class="hidden">
+            <p>PDF, Word, text or Markdown, with pictures and videos if you have them</p>
+            <span class="hint" id="dropHint">or click to pick files</span>
+            <span class="hint2"><button type="button" id="pickFolder">Choose a folder</button></span>
+            <input id="file" type="file" multiple accept=".pdf,.docx,.txt,.md,.html,.htm,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.zip" class="hidden">
+            <input id="folder" type="file" webkitdirectory multiple class="hidden">
           </div>
           <div id="needKey" class="hidden" role="alert">
             <div class="big"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg></div>
@@ -327,6 +350,7 @@
         <div id="result" class="hidden">
           <div id="banner"></div>
           <div class="summary" id="stats"></div>
+          <div class="panel gx hidden" id="gx"></div>
           <div class="grid2">
             <div class="panel"><h3>Slides <em id="addedCount"></em></h3><div class="cards" id="added"></div></div>
             <div class="panel"><h3>Review <em id="flagCount"></em><span><button class="btn sm hidden" id="recheck">Check again</button></span></h3><div id="review"></div></div>
@@ -361,7 +385,7 @@
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
 const H = TOKEN ? {'X-VerseVision-Token': TOKEN} : {};
 const $ = id => document.getElementById(id);
-const state = {plSel:'', playlists:[], mode:'new', current:null, pres:[], libs:[], defaultLib:'Verses', target:'', libSel:'', view:'import'};
+const state = {gfx:[], plSel:'', playlists:[], mode:'new', current:null, pres:[], libs:[], defaultLib:'Verses', target:'', libSel:'', view:'import'};
 
 function el(tag, cls, text){ const e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e; }
 async function api(path, opts={}){
@@ -598,32 +622,76 @@ async function poll(jobId, onTick){
 function flash(msg){ const b=$('modeHelp'); b.textContent = msg; b.style.color = 'var(--amber)'; setTimeout(()=>{ b.style.color=''; b.textContent = HELP[state.mode]; }, 3500); }
 function banner(kind, text){ return el('div','banner '+kind, text); }
 
-async function handleFile(file){
-  if(!file) return;
-  if(keysNeeded()){ setView('import'); flash('Add a Bible key first.'); $('file').value=''; return; }
-  if(state.mode!=='new' && !state.target){ $('targetBtn').focus(); flash('Pick a presentation first.'); $('file').value=''; return; }
+const DOC_EXT = ['.pdf','.docx','.txt','.md','.html','.htm'];
+const extOf = n => { const i = n.lastIndexOf('.'); return i<0 ? '' : n.slice(i).toLowerCase(); };
+async function handleFile(file){ if(file) return handleFiles([{file, path:file.name}]); }
+/* Notes, pictures, videos, folders and zip files in any mix. A single notes file goes the way it always did; anything else is sent
+   file by file into one drop, then planned together. */
+async function handleFiles(items){
+  if(!items || !items.length) return;
+  /* The most one drop can hold. Say so here, not after the upload, which the server would cut off. */
+  state.preLeft = [];
+  let sent = 0;
+  items = items.filter(i=>{
+    if(i.file.size > 512*1024*1024){ state.preLeft.push(i.path+' is over 512 MB'); return false; }
+    if(sent + i.file.size > 1024*1024*1024){ state.preLeft.push(i.path+' would take this drop over 1 GB'); return false; }
+    sent += i.file.size; return true;
+  });
+  if(!items.length){ setView('import'); flash(state.preLeft[0]+'; nothing was sent.'); $('file').value=''; $('folder').value=''; return; }
+  const mayHaveNotes = items.some(i=>DOC_EXT.includes(extOf(i.path)) || extOf(i.path)==='.zip');
+  if(mayHaveNotes){ if(keysNeeded()){ setView('import'); flash('Add a Bible key first.'); $('file').value=''; $('folder').value=''; return; } }
+  if(state.mode!=='new' && !state.target){ $('targetBtn').focus(); flash('Pick a presentation first.'); $('file').value=''; $('folder').value=''; return; }
   show('setup', false); show('result', false); show('progress', true); show('actions', false);
-  $('progMsg').textContent = 'Reading '+file.name+'\u2026';
+  $('progMsg').textContent = items.length===1 ? 'Reading '+items[0].path+'\u2026' : 'Sending '+items.length+' files\u2026';
   try{
     const q = new URLSearchParams({mode: state.mode});
     if($('ver').value.trim()) q.set('version', $('ver').value.trim());
     if($('prof').value) q.set('profile', $('prof').value);
     if($('verseLook').value) q.set('verse_look', $('verseLook').value);
     if($('pointLook').value) q.set('point_look', $('pointLook').value);
-    if(state.mode==='new'){ if($('title').value.trim()) q.set('title', $('title').value.trim()); q.set('library', $('libSel').value || state.libSel || ''); }
+    if(state.mode==='new'){ if($('title').value.trim()) q.set('title', $('title').value.trim()); q.set('library', $('libSel').value || state.libSel || ''); if(state.plSel) q.set('playlist', state.plSel); }
     else q.set('target', state.target);
-    const {job} = await api('api/plan?'+q, {method:'POST', body:file, headers:{'X-File-Name': file.name}});
+    let job;
+    if(items.length===1 && DOC_EXT.includes(extOf(items[0].path))){
+      ({job} = await api('api/plan?'+q, {method:'POST', body:items[0].file, headers:{'X-File-Name': items[0].file.name}}));
+    }else{
+      const {batch} = await api('api/batch', {method:'POST', body:'{}'});
+      for(let i=0;i<items.length;i++){
+        $('progMsg').textContent = 'Sending '+(i+1)+' of '+items.length+': '+items[i].file.name;
+        await api(['api/batch', batch, 'file'].join('/'), {method:'POST', body:items[i].file, headers:{'X-File-Path': encodeURIComponent(items[i].path)}});
+      }
+      $('progMsg').textContent = 'Reading the files\u2026';
+      q.set('batch', batch);
+      ({job} = await api('api/plan?'+q, {method:'POST', body:''}));
+    }
     const done = await poll(job, j=>{ $('progMsg').textContent=j.message; });
     if(done.state==='error') throw new Error(done.error);
     state.current = {job, report: done.result};
     render(done.result);
   }catch(e){
-    show('progress', false); show('result', true); show('actions', true);
+    show('progress', false); show('result', true); show('actions', true); show('gx', false);
     $('banner').replaceChildren(banner('bad','Couldn\u2019t read this: '+e.message));
-    for(const id of ['stats','added','flagged','adj','left']) $(id).replaceChildren();
+    for(const id of ['stats','added','flagged','adj','left']) { const n = $(id); if(n) n.replaceChildren(); }
     show('adjD',false); show('leftD',false); show('go', false); $('actionNote').textContent='';
     state.current = null;
   }
+  $('file').value=''; $('folder').value='';
+}
+
+/* What was dropped, folders opened: [{file, path}]. The entries have to be taken before anything is awaited. */
+async function filesFromDrop(dt){
+  const entries = [...(dt.items||[])].map(i=>i.webkitGetAsEntry ? i.webkitGetAsEntry() : null).filter(Boolean);
+  if(!entries.length) return [...(dt.files||[])].map(f=>({file:f, path:f.name}));
+  const out = [];
+  const walk = async (entry, prefix)=>{
+    if(entry.isFile){ const f = await new Promise((ok,no)=>entry.file(ok,no)); out.push({file:f, path:prefix+entry.name}); }
+    else if(entry.isDirectory){
+      const reader = entry.createReader(); let rows;
+      do{ rows = await new Promise((ok,no)=>reader.readEntries(ok,no)); for(const e of rows) await walk(e, prefix+entry.name+'/'); }while(rows.length);
+    }
+  };
+  for(const e of entries) await walk(e, '');
+  return out;
 }
 
 function render(r){
@@ -634,16 +702,28 @@ function render(r){
   $('meta').textContent = r.mode==='new' ? 'New in '+r.library : (r.mode==='replace'?'Replace':'Append');
   const stats = $('stats'); stats.replaceChildren();
   const stat = (n,l,cls)=>{ const d=el('div','stat '+(cls||'')); d.append(el('b','',String(n)), el('span','',l)); return d; };
-  stats.append(stat(s.slides,'slides'), stat(s.errors,'errors', s.errors?'flag':'good'), stat(s.warnings,'warnings', s.warnings?'flag':'good'), stat(s.good,'good','good'));
+  const gfx = r.graphics ? r.graphics.items.length : 0;
+  stats.append(stat(s.slides,'slides'));
+  if(r.graphics) stats.append(stat(gfx,'graphics'));
+  stats.append(stat(s.errors,'errors', s.errors?'flag':'good'), stat(s.warnings,'warnings', s.warnings?'flag':'good'), stat(s.good,'good','good'));
   const b = $('banner'); b.replaceChildren();
-  if(s.slides===0) b.append(banner('bad','No slides found in this file.'));
+  if(s.slides===0 && !gfx) b.append(banner('bad','No slides found in this file.'));
+  else if(s.slides===0) b.append(banner('info','No notes in this drop: '+gfx+' graphic'+(gfx===1?'':'s')+' will be added as slides.'));
 
   else if(s.errors-(s.fixes||0)>0) b.append(banner('bad',(s.errors-(s.fixes||0))+' line'+((s.errors-(s.fixes||0))===1?'':'s')+' could not be decided. They are skipped unless you fix them below.'));
   else if(s.fixes>0) b.append(banner('bad',s.fixes+' automatic fix'+(s.fixes===1?'':'es')+' to approve (see Errors below). Each is already applied; untick \u201cUse the fix\u201d to keep what you wrote.'));
   else if(s.warnings>0) b.append(banner('warn',s.warnings+' decision'+(s.warnings===1?'':'s')+' used a guess. Look at them below, then import.'));
-  if(r.mode==='new') b.append(banner('info','Makes \u201c'+r.title+'\u201d in '+r.library+'.'));
+  if(r.graphics && r.graphics.with_notes){
+    const guessed = r.graphics.items.filter(i=>i.matched).length, loose = gfx-guessed;
+    if(guessed) b.append(banner('warn',guessed+' graphic'+(guessed===1?' was':'s were')+' placed by '+(guessed===1?'its':'their')+' name. Check where '+(guessed===1?'it goes':'each goes')+' under Graphics, then import.'));
+    if(loose) b.append(banner('info',loose+' graphic'+(loose===1?'':'s')+' did not match anything in the notes and '+(loose===1?'goes':'go')+' at the end unless you place '+(loose===1?'it':'them')+'.'));
+  }
+  if(state.preLeft && state.preLeft.length) b.append(banner('warn', state.preLeft.length+' file'+(state.preLeft.length===1?' was':'s were')+' not sent: '+state.preLeft.slice(0,3).join('; ')+(state.preLeft.length>3?'\u2026':'')+'.'));
+  if(r.graphics && r.graphics.skipped.length) b.append(banner('warn',r.graphics.skipped.length+' file'+(r.graphics.skipped.length===1?' was':'s were')+' left out (listed under Graphics).'));
+  const total = s.slides + gfx;
+  if(r.mode==='new') b.append(banner('info','Makes \u201c'+r.title+'\u201d in '+(r.playlist ? 'the selected playlist and ' : '')+r.library+'.'));
   else if(r.mode==='replace') b.append(banner('info','Replaces the verse and point slides in \u201c'+r.target.name+'\u201d. A backup is kept, and the playlist keeps working.'));
-  else b.append(banner('info','Adds '+s.slides+' slides to the end of \u201c'+r.target.name+'\u201d. A backup is kept, and the playlist keeps working.'));
+  else b.append(banner('info','Adds '+total+' slide'+(total===1?'':'s')+' to the end of \u201c'+r.target.name+'\u201d. A backup is kept, and the playlist keeps working.'));
 
   const added = $('added'); added.replaceChildren();
   for(const sl of r.slides){
@@ -657,7 +737,8 @@ function render(r){
     const strip = el('div','strip'); strip.append(el('b','',String(sl.n)), el('span','',sl.title));
     c.append(face, strip); added.append(c);
   }
-  if(!r.slides.length) added.append(el('div','empty','Nothing to import.'));
+  if(!r.slides.length) added.append(el('div','empty', gfx ? 'No notes in this drop.' : 'Nothing to import.'));
+  drawGraphics(r);
   $('addedCount').textContent = '';
 
   drawReview(r);
@@ -734,7 +815,60 @@ function drawReview(r){
       const ctl = el('div','ctl'); addControl(x, it, ctl, mid); it.append(ctl); d.append(it); } box.append(d); }
   $('flagCount').textContent = '';
 }
-function updateCount(){ const r = state.current.report; const n = r.summary.slides + r.decisions.filter(d=>!d.slides.length && state.include.has(d.id)).length - [...state.skip].reduce((a,id)=>a+((r.decisions.find(d=>d.id===id)||{slides:[]}).slides.length),0); $('go').disabled = n<=0; }
+function updateCount(){ const r = state.current.report; const n = r.summary.slides + r.decisions.filter(d=>!d.slides.length && state.include.has(d.id)).length - [...state.skip].reduce((a,id)=>a+((r.decisions.find(d=>d.id===id)||{slides:[]}).slides.length),0) + state.gfx.filter(x=>x.include).length; $('go').disabled = n<=0; }
+
+/* ---- pictures and videos: where each goes, in what order, and what was left out ---- */
+const fmtBytes = n => n>=1048576 ? (n/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(n/1024))+' KB';
+const fmtTime = t => Math.floor(t/60)+':'+String(Math.round(t%60)).padStart(2,'0');
+const placeOf = a => a.at==='after' ? 'after:'+a.passage : a.at;
+function placementBody(x){ if(x.place==='start') return {id:x.id, at:'start'}; if(x.place.startsWith('after:')) return {id:x.id, at:'after', passage:Number(x.place.slice(6))}; return {id:x.id, at:'end'}; }
+function drawGraphics(r){
+  const box = $('gx'); box.replaceChildren(); state.gfx = [];
+  const g = r.graphics;
+  if(!g || (!g.items.length && !g.skipped.length)){ show('gx', false); return; }
+  show('gx', true);
+  const byId = new Map(g.items.map(i=>[i.id,i]));
+  for(const i of g.items) state.gfx.push({id:i.id, include:true, place:placeOf(i.anchor)});
+  const h = el('h3','', 'Graphics'); h.append(el('em','',' ('+g.items.length+')')); box.append(h);
+  const list = el('div','gl'); box.append(list);
+  const places = (g.places||[]).map(p=>({value:'after:'+p.passage, label:'After '+(p.kind==='point'?'point: ':'')+(p.label.length>56?p.label.slice(0,56)+'\u2026':p.label)}));
+  const draw = ()=>{
+    list.replaceChildren();
+    state.gfx.forEach((x,at)=>{
+      const it = byId.get(x.id);
+      const row = el('div','gr'+(x.include?'':' off'));
+      const cb = el('input'); cb.type='checkbox'; cb.checked = x.include; cb.title='Untick to leave it out'; cb.onchange = ()=>{ x.include = cb.checked; row.classList.toggle('off', !cb.checked); updateCount(); };
+      let thumb;
+      if(it.kind==='image'){ thumb = el('img','gt'); thumb.alt=''; thumb.loading='lazy'; thumb.src='api/graphic/'+state.current.job+'/'+it.id; thumb.onerror = ()=>{ const d = el('div','gt',it.name.split('.').pop().toUpperCase()); thumb.replaceWith(d); }; }
+      else thumb = el('div','gt','\u25B6 video');
+      const gn = el('div','gn'); gn.append(el('b','',it.path.includes('/')?it.path:it.name), el('span','',it.width+' \u00D7 '+it.height+' \u00B7 '+(it.kind==='video'&&it.seconds?fmtTime(it.seconds)+' \u00B7 ':'')+fmtBytes(it.bytes)));
+      if(it.note) gn.append(el('div','why', it.note));
+      if(g.with_notes && it.reason) gn.append(el('div','why'+(it.matched?' guess':''), (it.matched?'Guessed: ':'')+it.reason));
+      row.append(cb, thumb, gn);
+      const place = el('div');
+      if(g.with_notes){
+        const sel = el('select'); sel.title='Where it goes among the slides';
+        const opts = [{value:'start',label:'At the start'}].concat(places, [{value:'end',label:'At the end'}]);
+        for(const o of opts){ const op = el('option','',o.label); op.value=o.value; sel.append(op); }
+        sel.value = x.place; if(sel.value!==x.place){ sel.value = 'end'; x.place = 'end'; }
+        sel.onchange = ()=>{ x.place = sel.value; };
+        place.append(sel);
+      }else place.append(el('span','', 'Slide '+(at+1)));
+      row.append(place);
+      const mv = el('div','mv'); const up = el('button','','\u25B2'), dn = el('button','','\u25BC');
+      up.title='Move earlier'; dn.title='Move later'; up.disabled = at===0; dn.disabled = at===state.gfx.length-1;
+      up.onclick = ()=>{ [state.gfx[at-1], state.gfx[at]] = [state.gfx[at], state.gfx[at-1]]; draw(); };
+      dn.onclick = ()=>{ [state.gfx[at+1], state.gfx[at]] = [state.gfx[at], state.gfx[at+1]]; draw(); };
+      mv.append(up, dn); row.append(mv); list.append(row);
+    });
+  };
+  draw();
+  if(g.skipped.length){
+    const left = el('div','left'); left.append(el('div','', 'Left out ('+g.skipped.length+'):'));
+    for(const sk of g.skipped) left.append(el('div','', '\u2022 '+sk.name+': '+sk.reason));
+    box.append(left);
+  }
+}
 $('recheck').onclick = async ()=>{
   if(!state.current) return;
   $('recheck').disabled = true; show('result', false); show('progress', true); $('progMsg').textContent='Checking again\u2026';
@@ -765,13 +899,15 @@ $('go').onclick = async ()=>{
   if(fixes.length && !confirm('Approve '+fixes.length+' automatic fix'+(fixes.length===1?'':'es')+'?\n\n'+fixes.map(d=>'L'+d.line+': '+d.correction.from+'  \u2192  '+d.correction.to).join('\n')+'\n\nOK imports them fixed. Cancel goes back so you can untick any.')) return;
   $('go').disabled = true; show('result', false); show('progress', true); $('progMsg').textContent='Starting\u2026';
   try{
-    const {job} = await api('api/apply', {method:'POST', body:JSON.stringify({job: state.current.job, accept_flags: true, skip: [...state.skip], include: [...state.include], reject_fixes: [...state.reject]})});
+    const {job} = await api('api/apply', {method:'POST', body:JSON.stringify(Object.assign({job: state.current.job, accept_flags: true, skip: [...state.skip], include: [...state.include], reject_fixes: [...state.reject]}, state.current.report.graphics ? {graphics: state.gfx.filter(x=>x.include).map(placementBody)} : {}))});
     const done = await poll(job, j=>{ $('progMsg').textContent=j.message; });
     show('progress', false); show('result', true);
     if(done.state==='error') throw new Error(done.error);
     const a = done.result;
     $('banner').replaceChildren(banner(a.verified?'good':'warn',
       (a.mode==='new' ? 'Created \u201c' : 'Updated \u201c')+a.presentation_name+'\u201d ('+a.cue_count_after+' slides).'+(a.steps.some(x=>x.startsWith('playlist now opens')) ? ' The playlist still opens it.' : '')));
+    if(a.steps.some(x=>x.startsWith('could not add it to the playlist'))) $('banner').append(banner('warn','It is in the library, but ProPresenter would not add it to the playlist yet: it has not opened the new file. Open \u201c'+a.presentation_name+'\u201d once in ProPresenter, then drag it into the playlist.'));
+    if(a.steps.some(x=>x.startsWith('added to playlist'))) $('banner').append(banner('info','Added to the playlist you selected.'));
     show('go', false); $('actionNote').textContent = 'Done. Undo is in History.' + (state.current && state.current.report.run_id ? '  Log: ' + state.current.report.run_id : '');
     loadPresentations(); loadHistory();
   }catch(e){
@@ -779,7 +915,7 @@ $('go').onclick = async ()=>{
     $('banner').replaceChildren(banner('bad','Didn\u2019t finish: '+e.message));
   }
 };
-$('again').onclick = ()=>{ show('result',false); show('progress',false); show('actions',false); show('setup',true); $('file').value=''; state.current=null; setMode(state.mode); };
+$('again').onclick = ()=>{ show('result',false); show('progress',false); show('actions',false); show('setup',true); $('file').value=''; $('folder').value=''; state.current=null; setMode(state.mode); };
 
 async function loadHistory(){
   const rows = await api('api/history').catch(()=>[]);
@@ -980,28 +1116,50 @@ document.querySelectorAll('.tool').forEach(b=>b.onclick = ()=>setView(b.dataset.
 const drop = $('drop'), fileInput = $('file');
 drop.addEventListener('click', ()=>{ if(keysNeeded()){ gotoBibleKeys(); return; } if(state.mode!=='new' && !state.target){ $('targetBtn').focus(); flash('Pick a presentation first.'); return; } fileInput.click(); });
 drop.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); drop.click(); }});
-fileInput.addEventListener('change', ()=>handleFile(fileInput.files[0]));
-for(const ev of ['dragenter','dragover']) drop.addEventListener(ev, e=>{ e.preventDefault(); drop.classList.add('over'); });
-for(const ev of ['dragleave','drop']) drop.addEventListener(ev, e=>{ e.preventDefault(); drop.classList.remove('over'); });
+fileInput.addEventListener('change', ()=>handleFiles([...fileInput.files].map(f=>({file:f, path:f.name}))));
+$('folder').addEventListener('change', ()=>handleFiles([...$('folder').files].map(f=>({file:f, path:f.webkitRelativePath||f.name}))));
+$('pickFolder').addEventListener('click', e=>{ e.stopPropagation(); if(keysNeeded()){ gotoBibleKeys(); return; } if(state.mode!=='new' && !state.target){ $('targetBtn').focus(); flash('Pick a presentation first.'); return; } $('folder').click(); });
 /* A file dropped anywhere on the page is imported, not only on the box. */
-const OK_EXT = ['.pdf','.docx','.txt','.md','.html','.htm'];
 let dragDepth = 0;
 const hasFile = e => e.dataTransfer && [...(e.dataTransfer.types||[])].includes('Files');
 const busy = () => !$('progress').classList.contains('hidden');
-function veil(on, bad, text){ $('dropveil').classList.toggle('on', on); $('dropveil').classList.toggle('bad', !!bad); if(text) $('veilText').textContent = text; }
+/* While files are dragged anywhere over the page the drop box itself changes colour and message, in place. If the box is not on screen
+   (a review is open, or another tab), a copy of it appears where the box would be. */
+const dropTitle = drop.querySelector('h2'), dropSub = drop.querySelector('p'), dropWords = {t: dropTitle.textContent, s: dropSub.textContent};
+function dragWords(){
+  if(busy()) return ['bad','Hold on, still working\u2026','Drop again when it has finished'];
+  if(keysNeeded()) return ['bad','Add a Bible key first','Then drop your notes again'];
+  if(state.mode!=='new' && !state.target) return ['bad','Pick a presentation first','Choose where the slides go, then drop again'];
+  return ['ok','Drop to import','Notes, pictures, videos, a folder or a zip file'];
+}
+function veil(on){
+  const [kind, title, sub] = dragWords(), onScreen = drop.getClientRects().length > 0, ghost = $('dropveil');
+  drop.classList.toggle('over', on && onScreen); drop.classList.toggle('bad', on && onScreen && kind==='bad');
+  dropTitle.textContent = on && onScreen ? title : dropWords.t; dropSub.textContent = on && onScreen ? sub : dropWords.s;
+  for(const n of [$('dropHint'), $('pickFolder').parentElement]) n.style.display = on && onScreen ? 'none' : '';
+  ghost.classList.toggle('on', on && !onScreen);
+  if(on && !onScreen){
+    const need = $('needKey'), at = need && need.getClientRects().length ? need : $('stage'), r = at.getBoundingClientRect();
+    const w = Math.min(520, r.width - 44), h = 280;
+    ghost.style.width = w+'px'; ghost.style.height = h+'px';
+    ghost.style.left = (r.left + (r.width - w)/2)+'px'; ghost.style.top = (r.top + Math.max(0,(r.height - h)/2))+'px';
+    $('veilBox').classList.toggle('bad', kind==='bad'); $('veilTitle').textContent = title; $('veilSub').textContent = sub;
+  }
+}
 function lockedNow(){ return keysNeeded() || (state.mode!=='new' && !state.target); }
 window.addEventListener('dragenter', e=>{ if(!hasFile(e)) return; e.preventDefault(); dragDepth++;
-  veil(true, busy()||lockedNow(), busy() ? 'Hold on, still working\u2026' : keysNeeded() ? 'Add a Bible key first' : lockedNow() ? 'Pick a presentation first' : 'Drop to import'); });
+  veil(true); });
 window.addEventListener('dragover', e=>{ e.preventDefault(); if(e.dataTransfer) e.dataTransfer.dropEffect = (busy()||lockedNow()) ? 'none' : 'copy'; });
 window.addEventListener('dragleave', e=>{ if(!hasFile(e)) return; dragDepth = Math.max(0, dragDepth-1); if(!dragDepth) veil(false); });
 window.addEventListener('drop', e=>{
   e.preventDefault(); dragDepth = 0; veil(false);
-  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if(!file || busy()) return;
-  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-  if(!OK_EXT.includes(ext)){ setView('import'); show('result', false); show('setup', true); flash('Use a PDF, Word, text, Markdown or HTML file.'); return; }
-  if(state.view!=='import') setView('import');
-  handleFile(file);
+  if(!e.dataTransfer || busy()) return;
+  const got = filesFromDrop(e.dataTransfer); // starts reading the folders now: the drop's entries are gone after this handler
+  got.then(items=>{
+    if(!items.length) return;
+    if(state.view!=='import') setView('import');
+    handleFiles(items);
+  }).catch(()=>{ setView('import'); show('result', false); show('setup', true); flash('Those files could not be read.'); });
 });
 
 async function autostart(){

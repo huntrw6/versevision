@@ -552,6 +552,21 @@ impl Message {
         let field = self.field(name);
         self.set_value(&field, Value::F64(value));
     }
+    pub fn set_bool(&mut self, name: &str, value: bool) {
+        let field = self.field(name);
+        self.set_value(&field, Value::Bool(value));
+    }
+    /// An enum field by the name of its value (`ROOT_SHOW`). The names are the schema's, so a wrong one is a bug in the caller.
+    pub fn set_enum(&mut self, name: &str, symbol: &str) {
+        let field = self.field(name);
+        let Kind::Enum(kind) = field.kind() else {
+            panic!("{name} is not an enum field")
+        };
+        let value = kind
+            .get_value_by_name(symbol)
+            .unwrap_or_else(|| panic!("{symbol} is not a value of {name}"));
+        self.set_value(&field, Value::I32(value.number()));
+    }
 
     pub fn str(&self, name: &str) -> &str {
         match self.get(name) {

@@ -158,8 +158,11 @@ impl Transport for Hooked {
     fn create_file(&self, local_path: &Path, remote_path: &str) -> VvResult<String> {
         self.gate.pass();
         let result = self.real.create_file(local_path, remote_path)?;
-        let (lib, name) = lib_name(remote_path);
-        self.fake.on_landed(&lib, &name, "create");
+        // only a presentation shows up in ProPresenter's library; a picture or video copied into its media folder does not
+        if remote_path.ends_with(".pro") {
+            let (lib, name) = lib_name(remote_path);
+            self.fake.on_landed(&lib, &name, "create");
+        }
         Ok(result)
     }
     fn delete_created_file(&self, remote_path: &str, expected_cues: usize) -> VvResult<String> {
@@ -178,8 +181,10 @@ impl Transport for Hooked {
     }
     fn delete_file(&self, remote_path: &str, expected_sha: &str) -> VvResult<String> {
         let result = self.real.delete_file(remote_path, expected_sha)?;
-        let (lib, name) = lib_name(remote_path);
-        self.fake.on_removed(&lib, &name);
+        if remote_path.ends_with(".pro") {
+            let (lib, name) = lib_name(remote_path);
+            self.fake.on_removed(&lib, &name);
+        }
         Ok(result)
     }
     fn backup_file(&self, remote_path: &str) -> VvResult<String> {
@@ -402,3 +407,50 @@ pub async fn finished_under(router: &Router, prefix: &str, job: &str) -> Value {
 }
 
 pub fn unused(_: VvError) {}
+
+/// A picture that is only a header: enough for VerseVision to read its size.
+pub fn png(width: u32, height: u32, filler: u8) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    b.extend(width.to_be_bytes());
+    b.extend(height.to_be_bytes());
+    b.extend([8, 6, 0, 0, 0, filler, 0, 0, 0]);
+    b.extend(b"\0\0\0\0IEND\xaeB`\x82");
+    b
+}
+
+/// A POST with a raw body from the page (a file of a drop), with its path in `x-file-path`.
+pub async fn send_file(router: &Router, batch: &str, path: &str, body: &[u8]) -> Answer {
+    let encoded: String = path
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'/' => {
+                (b as char).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect();
+    send(
+        router,
+        Method::POST,
+        &format!("/api/batch/{batch}/file"),
+        &[
+            ("host", "localhost:8777"),
+            ("origin", "http://localhost:8777"),
+            ("x-file-path", &encoded),
+        ],
+        body.to_vec(),
+    )
+    .await
+}
+
+/// Start a drop and send every file into it.
+pub async fn drop_files(router: &Router, files: &[(&str, Vec<u8>)]) -> String {
+    let started = post_json(router, "/api/batch", &json!({})).await;
+    assert_eq!(started.status, 200, "{}", started.text());
+    let batch = started.json()["batch"].as_str().unwrap().to_string();
+    for (path, body) in files {
+        let sent = send_file(router, &batch, path, body).await;
+        assert_eq!(sent.status, 200, "{path}: {}", sent.text());
+    }
+    batch
+}

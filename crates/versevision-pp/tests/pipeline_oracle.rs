@@ -826,6 +826,8 @@ impl Scenario {
             target: target.as_ref(),
             report: &report,
             run_id: Some(&run_id),
+            graphics: None,
+            playlist: None,
         };
         let outcome = apply_reviewed(
             &mut self.ctx,

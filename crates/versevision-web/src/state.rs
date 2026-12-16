@@ -20,6 +20,7 @@ use versevision_core::notes::TraceSink;
 use versevision_core::references::PassageReference;
 use versevision_pp::clock::{Clock, SystemClock};
 use versevision_pp::dirs::{Dirs, DirsEnv};
+use versevision_pp::graphics::Graphic;
 use versevision_pp::history::HistoryStore;
 use versevision_pp::pipeline::{Planned, SharedUuids, Target, Timing};
 use versevision_pp::process::SystemProbe;
@@ -92,11 +93,33 @@ impl JobKind {
     }
 }
 
+/// A movie that cannot just be re-wrapped as an MP4.
+#[derive(Clone)]
+pub struct PendingMovie {
+    pub path: String,
+    pub bytes: Arc<Vec<u8>>,
+    /// What stops a plain re-wrap, for the person.
+    pub why: String,
+}
+
+/// The pictures and videos of a drop, read, and the files that were left out with the reason for each.
+#[derive(Clone, Default)]
+pub struct GraphicsDrop {
+    pub items: Vec<Graphic>,
+    /// Movies that a converter has to re-encode (it can take minutes, so the plan job does it and says so).
+    pub pending: Vec<PendingMovie>,
+    /// `(file, why)`: dropped files nothing was done with (and a second notes file).
+    pub skipped: Vec<(String, String)>,
+}
+
 /// What a finished review keeps for the import after it.
 pub struct Reviewed {
     pub text: String,
     pub plan: Arc<Planned>,
     pub target: Option<Arc<Target>>,
+    /// The pictures and videos of the drop, with where each is suggested to go (`Anchor`) in the order they are listed.
+    pub graphics: Option<Arc<GraphicsDrop>>,
+    pub suggested: Vec<(usize, versevision_pp::graphics::Anchor)>,
 }
 
 pub struct Job {
@@ -118,6 +141,8 @@ pub struct Job {
     pub profile: Option<String>,
     pub verse_look: Option<String>,
     pub point_look: Option<String>,
+    /// The playlist a new presentation is added to.
+    pub playlist: Option<String>,
     pub run_id: String,
     pub reviewed: Option<Reviewed>,
 }
@@ -142,6 +167,7 @@ impl Job {
             profile: None,
             verse_look: None,
             point_look: None,
+            playlist: None,
             run_id: String::new(),
             reviewed: None,
         }
@@ -154,6 +180,15 @@ pub(crate) type SharedJob = Arc<Mutex<Job>>;
 pub(crate) struct Control {
     pub jobs: IndexMap<String, SharedJob>,
     pub busy: bool,
+    /// Files being dropped: the page sends them one by one, then asks for the plan.
+    pub batches: IndexMap<String, Batch>,
+}
+
+/// The files of one drop, waiting for the plan request.
+pub(crate) struct Batch {
+    pub uploads: Vec<versevision_docs::intake::Upload>,
+    pub bytes: usize,
+    pub started: Instant,
 }
 
 pub(crate) struct Inner {
@@ -370,6 +405,7 @@ impl WebStateBuilder {
                 control: Mutex::new(Control {
                     jobs: IndexMap::new(),
                     busy: false,
+                    batches: IndexMap::new(),
                 }),
                 token: self.token,
                 app_version: self.app_version,
