@@ -2570,6 +2570,11 @@ struct SwapState {
     playlist_undo: Vec<PlaylistUndo>,
 }
 
+struct SwapFence<'a> {
+    sha256: &'a str,
+    before_write: &'a dyn Fn() -> VvResult<()>,
+}
+
 /// Put `new_local` in place of the presentation called `name` without restarting ProPresenter.
 ///
 /// The steps: back the original up, rename it out of the way, write the new file under the original name, wait until ProPresenter lists and
@@ -2583,7 +2588,9 @@ fn swap_core(
     new_local: &Path,
     verify: &Verifier,
     expect_texts: &[String],
+    reviewed: Option<SwapFence<'_>>,
 ) -> VvResult<SwapOutcome> {
+    let new_cue_count = cue_count_of(new_local)?;
     if !transport.is_running() {
         return Err(VvError::configuration(
             "ProPresenter must be open for this (it keeps playlists and the library in memory). \
@@ -2640,6 +2647,16 @@ fn swap_core(
         }),
     );
 
+    if let Some(fence) = reviewed {
+        if old_sha != fence.sha256
+            || transport.fetch_file(&path, &work.path().join("recheck.pro"))? != fence.sha256
+        {
+            return Err(VvError::write(
+                "The reviewed presentation changed before the swap",
+            ));
+        }
+        (fence.before_write)()?;
+    }
     ctx.progress("Renaming the original");
     transport.rename_file(&path, &temp_path)?;
     // Do NOT query ProPresenter here: measured on the iMac, reading its library right after a rename makes it keep a dead entry for the
@@ -2651,7 +2668,6 @@ fn swap_core(
         playlist_undo: Vec::new(),
     };
 
-    let new_cue_count = cue_count_of(new_local)?;
     let mut created_sha = String::new();
     let outcome = (|ctx: &mut Ctx, state: &mut SwapState| -> VvResult<(String, Vec<String>)> {
         ctx.progress("Writing the new file");
@@ -2991,7 +3007,7 @@ pub fn publish_swap(
         expected,
     };
     let core = swap_core(
-        ctx, transport, &lib_name, &name, &out_local, &verify, &texts,
+        ctx, transport, &lib_name, &name, &out_local, &verify, &texts, None,
     )?;
     let import_id = ctx.short_id();
     ctx.event(
@@ -3051,6 +3067,67 @@ pub fn publish_swap(
     Ok(result)
 }
 
+/// Publish a caller-edited copy using the same backup, verified swap and history as an import.
+/// The reviewed digest is checked against the library file; `before_write` lets the host
+/// recheck its own controls (such as whether the target is on screen) just before the rename.
+pub fn publish_edited_presentation(
+    ctx: &mut Ctx,
+    transport: &dyn Transport,
+    target: &Target,
+    bytes: &[u8],
+    reviewed_sha256: &str,
+    before_write: &dyn Fn() -> VvResult<()>,
+) -> VvResult<ApplyResult> {
+    let message = read_presentation(bytes)?;
+    let wanted = message.len("cues");
+    let work = workdir()?;
+    let out = work.path().join("edited.pro");
+    fs::write(&out, bytes)?;
+    let core = swap_core(
+        ctx,
+        transport,
+        &target.library,
+        &target.name,
+        &out,
+        &Verifier::SlideCount { wanted },
+        &[],
+        Some(SwapFence {
+            sha256: reviewed_sha256,
+            before_write,
+        }),
+    )?;
+    let import_id = ctx.short_id();
+    let mut result = ApplyResult::blank(&import_id, &target.name, "local");
+    result.mode = "swap".into();
+    result.cue_count_after = wanted as i64;
+    result.backup_path = Some(core.backup.clone());
+    result.verified = true;
+    result.steps = core.steps;
+    let mut record = new_record(
+        ctx,
+        &import_id,
+        "AI edit: picture slides",
+        "",
+        &core.new_uuid,
+        &target.name,
+        "local",
+    );
+    record.backup_path = Some(core.backup);
+    record.mode = "swap".into();
+    record.library = Some(target.library.clone());
+    record.file_path = Some(target.path.clone());
+    record.file_sha256 = core.sha256;
+    record.file_cue_count = wanted as i64;
+    // No cue-ID fallback: a removal-only edit has no new cue IDs to verify.
+    if let Err(e) = ctx.history.add(record) {
+        ctx.event("history_error", "warn", json!({"message": e.to_string()}));
+        return Err(VvError::write(
+            "The edit was left in place with a backup, but its undo could not be saved in history",
+        ));
+    }
+    Ok(result)
+}
+
 /// `_undo_swap`: put the previous version back the same way (rename, write, repoint, delete).
 fn undo_swap(
     ctx: &mut Ctx,
@@ -3096,7 +3173,7 @@ fn undo_swap(
     let prior = read_presentation(&fs::read(&restore)?)?;
     let wanted = prior.len("cues");
     let verify = Verifier::SlideCount { wanted };
-    swap_core(ctx, transport, lib, &name, &restore, &verify, &[])?;
+    swap_core(ctx, transport, lib, &name, &restore, &verify, &[], None)?;
     ctx.history.set_status(&record.import_id, "undone")?;
     let node = config
         .node
